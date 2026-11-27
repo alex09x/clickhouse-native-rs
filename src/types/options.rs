@@ -140,6 +140,9 @@ impl Certificate {
         let certs = rustls_pemfile::certs(&mut reader)
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|err| Error::Other(err.to_string().into()))?;
+        if certs.is_empty() {
+            return Err(Error::Other("no certificate found in PEM input".into()));
+        }
         Ok(Certificate(Arc::new(certs)))
     }
 }
@@ -924,5 +927,13 @@ mod test {
         assert!(!parse_compression("none").unwrap());
         assert!(parse_compression("lz4").unwrap());
         parse_compression("?").unwrap_err();
+    }
+
+    #[cfg(feature = "tls-rustls")]
+    #[test]
+    fn test_certificate_from_pem_without_certificates() {
+        Certificate::from_pem(b"").unwrap_err();
+        let key_only = b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+        Certificate::from_pem(key_only).unwrap_err();
     }
 }

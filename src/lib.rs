@@ -37,7 +37,8 @@
 //!     * `lz4`
 //!
 //! - `connection_timeout` - Timeout for connection (defaults to `500 ms`)
-//! - `query_timeout` - Timeout for queries (defaults to `180 sec`).
+//! - `query_timeout` - Timeout for `QueryResult::fetch_all` (defaults to `180 sec`);
+//!   `stream` and `stream_blocks` are not limited by it.
 //! - `insert_timeout` - Timeout for inserts (defaults to `180 sec`).
 //! - `execute_timeout` - Timeout for execute (defaults to `180 sec`).
 //! - `keepalive` - TCP keep alive timeout in milliseconds.
