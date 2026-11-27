@@ -117,16 +117,14 @@ fn encode_query(query: &Query, context: &Context) -> Result<Vec<u8>> {
 
     encoder.uvarint(protocol::STATE_COMPLETE);
 
-    encoder.uvarint(if options.compression {
+    encoder.uvarint(if options.compression.is_enabled() {
         protocol::COMPRESS_ENABLE
     } else {
         protocol::COMPRESS_DISABLE
     });
 
-    let options = context.options.get()?;
-
     encoder.string(query.get_sql());
-    Block::<Simple>::default().send_data(&mut encoder, options.compression);
+    Block::<Simple>::default().send_data(&mut encoder, options.compression)?;
 
     Ok(encoder.get_buffer())
 }
@@ -158,7 +156,7 @@ fn serialize_settings(encoder: &mut Encoder, options: &Options, format: Settings
 fn encode_data(block: &Block, context: &Context) -> Result<Vec<u8>> {
     let mut encoder = Encoder::new();
     let options = context.options.get()?;
-    block.send_data(&mut encoder, options.compression);
+    block.send_data(&mut encoder, options.compression)?;
     Ok(encoder.get_buffer())
 }
 

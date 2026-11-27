@@ -32,9 +32,14 @@
 //!
 //! parameters:
 //!
-//! - `compression` - Whether or not use compression (defaults to `none`). Possible choices:
+//! - `compression` - Compression of the data the client sends (defaults to `none`). Possible choices:
 //!     * `none`
 //!     * `lz4`
+//!     * `zstd`
+//!
+//!   With `lz4` or `zstd` the server compresses its replies too, using the method of its
+//!   `network_compression_method` setting (ZSTD by default since ClickHouse 26.11); the client
+//!   reads both. Add `network_compression_method=lz4` to the URL to ask for LZ4 replies.
 //!
 //! - `connection_timeout` - Timeout for connection (defaults to `500 ms`)
 //! - `query_timeout` - Timeout for `QueryResult::fetch_all` (defaults to `180 sec`);
@@ -142,7 +147,7 @@ use crate::{
 pub use crate::{
     errors::ConnectionError,
     pool::Pool,
-    types::{block::Block, Options, Simple},
+    types::{block::Block, Compression, Options, Simple},
 };
 
 mod binary;
@@ -271,7 +276,7 @@ impl Client {
 
     pub(crate) async fn open(source: OptionsSource, pool: Option<Pool>) -> Result<ClientHandle> {
         let options = try_opt!(source.get());
-        let compress = options.compression;
+        let compress = options.compression.is_enabled();
         let timeout = options.connection_timeout;
 
         let context = Context {

@@ -75,9 +75,8 @@ jobs:
           --health-timeout 5s
           --health-retries 30
     env:
-      # ClickHouse 26.11 compresses its responses with ZSTD by default, and the
-      # client reads only LZ4 so far; the session setting keeps the server on LZ4.
-      DATABASE_URL: "tcp://localhost:9000?compression=lz4&ping_timeout=2s&retry_timeout=3s&network_compression_method=lz4"
+      # Default server settings: 26.11 answers in ZSTD, the LTS releases in LZ4.
+      DATABASE_URL: "tcp://localhost:9000?compression=lz4&ping_timeout=2s&retry_timeout=3s"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -105,7 +104,7 @@ jobs:
     env:
       # Not every test reads a secure URL from its own default, so set it here.
       # native-tls sometimes needs more than the default 500 ms to connect.
-      DATABASE_URL: "tcp://localhost:9440?compression=lz4&ping_timeout=2s&retry_timeout=3s&secure=true&skip_verify=true&connection_timeout=5s&network_compression_method=lz4"
+      DATABASE_URL: "tcp://localhost:9440?compression=lz4&ping_timeout=2s&retry_timeout=3s&secure=true&skip_verify=true&connection_timeout=5s"
     steps:
       - uses: actions/checkout@v4
         with:

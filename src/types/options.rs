@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use crate::errors::{Error, Result, UrlError};
+use crate::{
+    errors::{Error, Result, UrlError},
+    types::Compression,
+};
 use percent_encoding::percent_decode;
 use url::Url;
 
@@ -245,8 +248,8 @@ pub struct Options {
     /// Access password (defaults to `""`).
     pub(crate) password: String,
 
-    /// Enable compression (defaults to `false`).
-    pub(crate) compression: bool,
+    /// Compression of the data the client sends (defaults to `none`).
+    pub(crate) compression: Compression,
 
     /// Lower bound of opened connections for `Pool` (defaults to 10).
     pub(crate) pool_min: usize,
@@ -326,7 +329,7 @@ impl Default for Options {
             database: "default".into(),
             username: "default".into(),
             password: "".into(),
-            compression: false,
+            compression: Compression::None,
             pool_min: DEFAULT_MIN_CONNS,
             pool_max: DEFAULT_MAX_CONNS,
             nodelay: true,
@@ -413,12 +416,20 @@ impl Options {
         => password: &str
     }
 
-    /// Enable compression (defaults to `false`).
+    /// Enable LZ4 compression (compression defaults to `none`).
     pub fn with_compression(self) -> Self {
         Self {
-            compression: true,
+            compression: Compression::Lz4,
             ..self
         }
+    }
+
+    property! {
+        /// Compression of the data the client sends (defaults to `none`).
+        /// `none` turns compression off in both directions. With `Lz4` or `Zstd`
+        /// the server compresses its replies with the method of its own
+        /// `network_compression_method` setting, and the client reads either.
+        => compression: Compression
     }
 
     property! {
@@ -683,12 +694,8 @@ fn parse_opt_duration(source: &str) -> std::result::Result<Option<Duration>, ()>
     Ok(Some(duration))
 }
 
-fn parse_compression(source: &str) -> std::result::Result<bool, ()> {
-    match source {
-        "none" => Ok(false),
-        "lz4" => Ok(true),
-        _ => Err(()),
-    }
+fn parse_compression(source: &str) -> Result<Compression> {
+    Compression::from_str(source)
 }
 
 fn parse_hosts(source: &str) -> std::result::Result<Vec<Url>, ()> {
@@ -739,7 +746,7 @@ mod test {
                 keepalive: Some(Duration::from_secs(99)),
                 ping_timeout: Duration::from_millis(42),
                 connection_timeout: Duration::from_secs(10),
-                compression: true,
+                compression: Compression::Lz4,
                 secure: true,
                 skip_verify: true,
                 ..Options::default()
@@ -760,7 +767,7 @@ mod test {
                 keepalive: Some(Duration::from_secs(99)),
                 ping_timeout: Duration::from_millis(42),
                 connection_timeout: Duration::from_secs(10),
-                compression: true,
+                compression: Compression::Lz4,
                 ..Options::default()
             },
             from_url(url).unwrap(),
@@ -779,7 +786,7 @@ mod test {
                 keepalive: Some(Duration::from_secs(99)),
                 ping_timeout: Duration::from_millis(42),
                 connection_timeout: Duration::from_secs(10),
-                compression: true,
+                compression: Compression::Lz4,
                 ..Options::default()
             },
             from_url(url).unwrap(),
@@ -924,9 +931,14 @@ mod test {
 
     #[test]
     fn test_parse_compression() {
-        assert!(!parse_compression("none").unwrap());
-        assert!(parse_compression("lz4").unwrap());
+        assert_eq!(parse_compression("none").unwrap(), Compression::None);
+        assert_eq!(parse_compression("lz4").unwrap(), Compression::Lz4);
+        assert_eq!(parse_compression("zstd").unwrap(), Compression::Zstd);
         parse_compression("?").unwrap_err();
+
+        let options = from_url("tcp://localhost?compression=zstd").unwrap();
+        assert_eq!(options.compression, Compression::Zstd);
+        from_url("tcp://localhost?compression=brotli").unwrap_err();
     }
 
     #[cfg(feature = "tls-rustls")]
