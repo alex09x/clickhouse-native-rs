@@ -142,11 +142,12 @@ impl<K: ColumnType> Column<K> {
     ///
     /// ```rust
     /// # use std::env;
-    /// # use clickhouse_rs::{errors::Error, Pool, errors::Result};
+    /// # use clickhouse_native_rs::{errors::Error, Pool, errors::Result};
     /// # use futures_util::stream::StreamExt;
     /// # let mut rt = tokio::runtime::Runtime::new().unwrap();
     /// # let ret: Result<()> = rt.block_on(async {
-    /// #     let database_url = "tcp://localhost:9000";
+    /// #     let database_url = env::var("DATABASE_URL")
+    /// #         .unwrap_or("tcp://localhost:9000".into());
     /// #     let pool = Pool::new(database_url);
     /// #     let mut client = pool.get_handle().await?;
     ///       let mut stream = client
@@ -201,7 +202,7 @@ impl<K: ColumnType> Column<K> {
     }
 
     #[inline(always)]
-    pub(crate) fn at(&self, index: usize) -> ValueRef {
+    pub(crate) fn at(&self, index: usize) -> ValueRef<'_> {
         self.data.at(index)
     }
 
@@ -497,7 +498,7 @@ impl<K: ColumnType> Column<K> {
 
 pub(crate) fn new_column<K: ColumnType>(
     name: &str,
-    data: Arc<(dyn ColumnData + Sync + Send + 'static)>,
+    data: Arc<dyn ColumnData + Sync + Send + 'static>,
 ) -> Column<K> {
     Column {
         name: name.to_string(),

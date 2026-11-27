@@ -52,14 +52,14 @@ impl ColumnFrom for Vec<String> {
     }
 }
 
-impl<'a> ColumnFrom for Vec<&'a str> {
+impl ColumnFrom for Vec<&str> {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
         let data: Vec<_> = source.iter().map(ToString::to_string).collect();
         W::wrap(StringColumnData { pool: data.into() })
     }
 }
 
-impl<'a> ColumnFrom for Vec<&'a [u8]> {
+impl ColumnFrom for Vec<&[u8]> {
     fn column_from<W: ColumnWrapper>(data: Self) -> W::Wrapper {
         W::wrap(StringColumnData { pool: data.into() })
     }
@@ -190,7 +190,7 @@ impl ColumnData for StringColumnData {
         b.write_all(s.as_ref()).unwrap();
     }
 
-    fn at(&self, index: usize) -> ValueRef {
+    fn at(&self, index: usize) -> ValueRef<'_> {
         let s = self.pool.get(index);
         ValueRef::from(s)
     }
@@ -242,7 +242,7 @@ impl<K: ColumnType> ColumnData for StringAdapter<K> {
         unimplemented!()
     }
 
-    fn at(&self, index: usize) -> ValueRef {
+    fn at(&self, index: usize) -> ValueRef<'_> {
         self.column.at(index)
     }
 

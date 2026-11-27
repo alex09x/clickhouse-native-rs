@@ -1,21 +1,27 @@
 [package]
-name = "clickhouse-rs"
+name = "clickhouse-native-rs"
 version = "1.1.0-alpha.1"
-authors = ["Mikhail Sukharev <suharev7@gmail.com>"]
+authors = [
+    "Mikhail Sukharev <suharev7@gmail.com>",
+    "Alexander Panasenko <alex@prod.codes>",
+]
 license = "MIT"
-homepage = "https://github.com/suharev7/clickhouse-rs"
-repository = "https://github.com/suharev7/clickhouse-rs"
-description = "Asynchronous Yandex ClickHouse client library."
-documentation = "https://docs.rs/clickhouse-rs/"
+homepage = "https://github.com/alex09x/clickhouse-native-rs"
+repository = "https://github.com/alex09x/clickhouse-native-rs"
+description = "Asynchronous ClickHouse client for Rust over the native TCP protocol."
+documentation = "https://docs.rs/clickhouse-native-rs/"
 readme = "README.md"
-keywords = ["tokio", "database", "clickhouse"]
+keywords = ["clickhouse", "database", "tokio", "native", "async"]
 categories = ["database"]
 edition = "2021"
-exclude = ["tests/*", "examples/*"]
+exclude = ["tests/*", "examples/*", "extras/*", ".github/*", "docker-compose.yml"]
+
+[lib]
+name = "clickhouse_native_rs"
 
 [features]
 default = ["tokio_io"]
-_tls = [] # meta feature for the clickhouse-rs generic TLS code
+_tls = [] # meta feature for the generic TLS code
 tls = ["tls-native-tls"] # backward compatibility
 tls-native-tls = ["tokio-native-tls", "native-tls", "_tls"]
 tls-rustls = ["tokio-rustls", "rustls", "rustls-pemfile", "webpki-roots", "_tls"]
@@ -87,7 +93,7 @@ version = "*"
 optional = true
 
 [dependencies.chrono]
-version = "^0.4"
+version = "^0.4.31"
 default-features = false
 features = ["std"]
 

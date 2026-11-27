@@ -38,7 +38,7 @@ impl fmt::Debug for OptionsSource {
 }
 
 impl OptionsSource {
-    pub(crate) fn get(&self) -> Result<Cow<Options>> {
+    pub(crate) fn get(&self) -> Result<Cow<'_, Options>> {
         let mut state = self.state.lock().unwrap();
         loop {
             *state = match &*state {
@@ -130,19 +130,16 @@ pub struct Certificate(Arc<Vec<rustls::pki_types::CertificateDer<'static>>>);
 impl Certificate {
     /// Parses a DER-formatted X509 certificate.
     pub fn from_der(der: &[u8]) -> Result<Certificate> {
-        let der = der.to_vec();
-        let inner = match rustls::pki_types::CertificateDer::try_from(der) {
-            Ok(certificate) => certificate,
-            Err(err) => return Err(Error::Other(err.to_string().into())),
-        };
+        let inner = rustls::pki_types::CertificateDer::from(der.to_vec());
         Ok(Certificate(Arc::new(vec![inner])))
     }
 
     /// Parses a PEM-formatted X509 certificate.
     pub fn from_pem(der: &[u8]) -> Result<Certificate> {
-        let certs = rustls_pemfile::certs(&mut der.as_ref())
-            .map(|result| result.unwrap())
-            .collect();
+        let mut reader = der;
+        let certs = rustls_pemfile::certs(&mut reader)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|err| Error::Other(err.to_string().into()))?;
         Ok(Certificate(Arc::new(certs)))
     }
 }

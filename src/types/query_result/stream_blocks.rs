@@ -59,7 +59,7 @@ impl<'a> BlockStream<'a> {
         client: &mut ClientHandle,
         inner: PacketStream,
         skip_first_block: bool,
-    ) -> BlockStream {
+    ) -> BlockStream<'_> {
         BlockStream {
             client,
             inner,

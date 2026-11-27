@@ -479,7 +479,9 @@ impl<'a> NativeDateTimeIterator<'a> {
         match &self.inner {
             DateTimeInnerIterator::DateTime32(ptr) => {
                 let current_value = *ptr.add(index_);
-                NaiveDateTime::from_timestamp_opt(i64::from(current_value), 0).unwrap()
+                DateTime::from_timestamp(i64::from(current_value), 0)
+                    .unwrap()
+                    .naive_utc()
             }
             DateTimeInnerIterator::DateTime64(ptr, precision) => {
                 let current_value = *ptr.add(index_);
@@ -1369,8 +1371,13 @@ where
                 _marker: marker::PhantomData,
             };
 
-            let iter =
-                unsafe { T::iter(mem::transmute(&column), self.column_type.clone()) }.unwrap();
+            let iter = unsafe {
+                T::iter(
+                    mem::transmute::<&Column<Simple>, &'a Column<Simple>>(&column),
+                    self.column_type.clone(),
+                )
+            }
+            .unwrap();
 
             self.current = Some(iter);
             self.current_index += 1;

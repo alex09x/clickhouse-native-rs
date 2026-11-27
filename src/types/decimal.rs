@@ -215,7 +215,7 @@ impl Decimal {
     /// example:
     /// ```rust
     /// # use std::env;
-    /// # use clickhouse_rs::{Pool, types::Decimal, errors::Result};
+    /// # use clickhouse_native_rs::{Pool, types::Decimal, errors::Result};
     /// # let mut rt = tokio::runtime::Runtime::new().unwrap();
     /// # let ret: Result<()> = rt.block_on(async {
     /// #     let database_url = env::var("DATABASE_URL")
@@ -313,13 +313,13 @@ mod test {
     #[test]
     fn test_from_f32() {
         let value: f32 = Decimal::of(2, 4).into();
-        assert!((value - 2.0_f32).abs() <= std::f32::EPSILON);
+        assert!((value - 2.0_f32).abs() <= f32::EPSILON);
     }
 
     #[test]
     fn test_from_f64() {
         let value: f64 = Decimal::of(2, 4).into();
-        assert!((value - 2.0_f64).abs() < std::f64::EPSILON);
+        assert!((value - 2.0_f64).abs() < f64::EPSILON);
     }
 
     #[test]

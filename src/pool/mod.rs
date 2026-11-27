@@ -152,7 +152,7 @@ impl Pool {
         for host in &hosts {
             if host.port() == Some(8123) {
                 warn!(
-                    "The attempt to establish a connection through the text protocol. clickhouse-rs is for using the binary protocol."
+                    "Port 8123 is the HTTP interface; this client speaks the native TCP protocol (port 9000 by default)."
                 );
                 break;
             }

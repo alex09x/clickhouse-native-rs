@@ -1,6 +1,8 @@
+#![cfg(feature = "tokio_io")]
+
 extern crate chrono;
 extern crate chrono_tz;
-extern crate clickhouse_rs;
+extern crate clickhouse_native_rs;
 extern crate tokio;
 
 #[macro_use]
@@ -8,7 +10,7 @@ extern crate pretty_assertions;
 
 use chrono::prelude::*;
 use chrono_tz::Tz;
-use clickhouse_rs::{
+use clickhouse_native_rs::{
     errors::Error,
     row,
     types::{Complex, Decimal, Enum16, Enum8, FromSql, SqlType, Value},

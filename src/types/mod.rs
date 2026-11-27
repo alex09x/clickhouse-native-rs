@@ -1,4 +1,4 @@
-use std::{borrow::Cow, collections::HashMap, fmt, mem, pin::Pin, str::FromStr, sync::Mutex};
+use std::{borrow::Cow, collections::HashMap, fmt, pin::Pin, str::FromStr, sync::Mutex};
 
 use chrono::prelude::*;
 use chrono_tz::Tz;
@@ -361,7 +361,10 @@ impl From<SqlType> for &'static SqlType {
                 let mut guard = TYPES_CACHE.lock().unwrap();
                 loop {
                     if let Some(value_ref) = guard.get(&value.clone()) {
-                        return unsafe { mem::transmute(value_ref.as_ref()) };
+                        // Entries are pinned boxes that are never removed from the
+                        // cache, so the address stays valid for the program's lifetime.
+                        let ptr: *const SqlType = &**value_ref;
+                        return unsafe { &*ptr };
                     }
                     guard.insert(value.clone(), Box::pin(value.clone()));
                 }
@@ -408,7 +411,7 @@ impl SqlType {
             SqlType::Int128 => "Int128".into(),
             SqlType::String => "String".into(),
             SqlType::FixedString(str_len) => format!("FixedString({str_len})").into(),
-            SqlType::LowCardinality(inner) => format!("LowCardinality({})", &inner).into(),
+            SqlType::LowCardinality(inner) => format!("LowCardinality({})", inner).into(),
             SqlType::Float32 => "Float32".into(),
             SqlType::Float64 => "Float64".into(),
             SqlType::Date => "Date".into(),
@@ -419,12 +422,12 @@ impl SqlType {
             SqlType::Ipv4 => "IPv4".into(),
             SqlType::Ipv6 => "IPv6".into(),
             SqlType::Uuid => "UUID".into(),
-            SqlType::Nullable(nested) => format!("Nullable({})", &nested).into(),
+            SqlType::Nullable(nested) => format!("Nullable({})", nested).into(),
             SqlType::SimpleAggregateFunction(func, nested) => {
                 let func_str: &str = func.into();
-                format!("SimpleAggregateFunction({}, {})", func_str, &nested).into()
+                format!("SimpleAggregateFunction({}, {})", func_str, nested).into()
             }
-            SqlType::Array(nested) => format!("Array({})", &nested).into(),
+            SqlType::Array(nested) => format!("Array({})", nested).into(),
             SqlType::Decimal(precision, scale) => format!("Decimal({precision}, {scale})").into(),
             SqlType::Enum8(values) => {
                 let a: Vec<String> = values
@@ -440,7 +443,7 @@ impl SqlType {
                     .collect();
                 format!("Enum16({})", a.join(",")).into()
             }
-            SqlType::Map(k, v) => format!("Map({}, {})", &k, &v).into(),
+            SqlType::Map(k, v) => format!("Map({}, {})", k, v).into(),
         }
     }
 

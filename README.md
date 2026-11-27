@@ -1,36 +1,58 @@
-# Async ClickHouse Client 
+# clickhouse-native-rs
 
-[![Build Status](https://travis-ci.com/suharev7/clickhouse-rs.svg?branch=master)](https://travis-ci.com/suharev7/clickhouse-rs)
-[![Crate info](https://img.shields.io/crates/v/clickhouse-rs.svg)](https://crates.io/crates/clickhouse-rs)
-[![Documentation](https://docs.rs/clickhouse-rs/badge.svg)](https://docs.rs/clickhouse-rs)
-[![dependency status](https://deps.rs/repo/github/suharev7/clickhouse-rs/status.svg)](https://deps.rs/repo/github/suharev7/clickhouse-rs)
-[![Coverage Status](https://coveralls.io/repos/github/suharev7/clickhouse-rs/badge.svg)](https://coveralls.io/github/suharev7/clickhouse-rs)
+Asynchronous [ClickHouse](https://clickhouse.com/) client for Rust over the
+native TCP protocol.
 
-Asynchronous [Yandex ClickHouse](https://clickhouse.yandex/) client library for rust programming language. 
+This crate continues [clickhouse-rs](https://github.com/suharev7/clickhouse-rs)
+by Mikhail Sukharev, which has not had a release since 2023. Many thanks to
+Mikhail and to everyone who contributed to the original project: the code base,
+the API and most of the type support come from there. We keep it maintained,
+track current ClickHouse releases and keep the API close to the original so
+that moving over is a rename.
 
 ## Installation
-Library hosted on [crates.io](https://crates.io/crates/clickhouse-rs/).
+
 ```toml
 [dependencies]
-clickhouse-rs = "*"
+clickhouse-native-rs = "*"
+```
+
+The library is imported as `clickhouse_native_rs`:
+
+```rust
+use clickhouse_native_rs::{Block, Pool};
+```
+
+### Moving from clickhouse-rs
+
+Change the dependency and the paths; nothing else is required.
+
+```toml
+[dependencies]
+clickhouse-native-rs = "*"
+```
+
+```rust
+// before
+use clickhouse_rs::{Block, Pool};
+// after
+use clickhouse_native_rs::{Block, Pool};
 ```
 
 ## Supported data types
 
-* Date
-* DateTime
-* Decimal(P, S)
-* Float32, Float64
-* String, FixedString(N)
-* UInt8, UInt16, UInt32, UInt64, UInt128, Int8, Int16, Int32, Int64, Int128
-* Nullable(T)
-* Array(UInt/Int/Float/String/Date/DateTime)
-* SimpleAggregateFunction(F, T)
-* IPv4/IPv6
-* UUID
 * Bool
+* UInt8, UInt16, UInt32, UInt64, UInt128, Int8, Int16, Int32, Int64, Int128
+* Float32, Float64
+* Decimal(P, S) with P up to 18
+* String, FixedString(N)
+* Date, DateTime, DateTime64
+* IPv4, IPv6, UUID
+* Enum8, Enum16
+* Nullable(T), Array(T), LowCardinality(T), Map(K, V)
+* SimpleAggregateFunction(F, T)
 
-## DNS
+## Connection URL
 
 ```url
 schema://user:password@host[:port]/database?param1=value1&...&paramN=valueN
@@ -48,7 +70,7 @@ parameters:
 - `execute_timeout` - Timeout for execute (defaults to `180 sec`).
 - `keepalive` - TCP keep alive timeout in milliseconds.
 - `nodelay` - Whether to enable `TCP_NODELAY` (defaults to `true`).
- 
+
 - `pool_min` - Lower bound of opened connections for `Pool` (defaults to `10`).
 - `pool_max` - Upper bound of opened connections for `Pool` (defaults to `20`).
 
@@ -57,8 +79,13 @@ parameters:
 - `retry_timeout` - Amount of time to wait before next retry. (defaults to `5 sec`).
 - `ping_timeout` - Timeout for ping (defaults to `500 ms`).
 
-
 - `alt_hosts` - Comma separated list of single address host for load-balancing.
+
+- `secure` - Use TLS (needs a `tls-*` feature).
+- `skip_verify` - Do not verify the server certificate (needs a `tls-*` feature).
+
+Any other parameter is sent to the server as a query setting, for example
+`readonly=1` or `max_threads=4`.
 
 example:
 ```url
@@ -67,17 +94,19 @@ tcp://user:password@host:9000/clicks?compression=lz4&ping_timeout=42ms
 
 ## Optional features
 
-`clickhouse-rs` puts some functionality behind optional features to optimize compile time 
-for the most common use cases. The following features are available.
+Some functionality sits behind optional features to keep compile time down for
+the most common use cases. The following features are available.
 
 - `tokio_io` *(enabled by default)* — I/O based on [Tokio](https://tokio.rs/).
 - `async_std` — I/O based on [async-std](https://async.rs/) (doesn't work together with `tokio_io`).
-- `tls` — TLS support (allowed only with `tokio_io`).
+- `tls-native-tls` — TLS support with native-tls (allowed only with `tokio_io`).
+- `tls-rustls` — TLS support with rustls (allowed only with `tokio_io`).
+- `tls` — alias for `tls-native-tls`.
 
 ## Example
 
 ```rust
-use clickhouse_rs::{Block, Pool};
+use clickhouse_native_rs::{Block, Pool};
 use std::error::Error;
 
 #[tokio::main]
@@ -94,6 +123,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .column("amount",       vec![2_u32,  4,  6,  8, 10])
         .column("account_name", vec![Some("foo"), None, None, None, Some("bar")]);
 
+    let database_url = "tcp://localhost:9000?compression=lz4";
     let pool = Pool::new(database_url);
 
     let mut client = pool.get_handle().await?;
@@ -111,3 +141,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 ```
+
+## Running the tests
+
+The integration tests need a ClickHouse server. Start one with
+`docker compose up -d`; the tests connect to `localhost:9000` unless
+`DATABASE_URL` says otherwise:
+
+```sh
+DATABASE_URL="tcp://localhost:9000?compression=lz4" mitts test
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

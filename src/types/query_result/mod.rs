@@ -53,7 +53,7 @@ impl<'a> QueryResult<'a> {
     ///
     /// ```rust
     /// # use std::env;
-    /// # use clickhouse_rs::{Pool, errors::Result};
+    /// # use clickhouse_native_rs::{Pool, errors::Result};
     /// # use futures_util::{future, TryStreamExt};
     /// #
     /// # let mut rt = tokio::runtime::Runtime::new().unwrap();

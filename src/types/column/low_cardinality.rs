@@ -7,6 +7,7 @@ use crate::{
     types::{
         column::{
             column_data::{ArcColumnData, BoxColumnData, LowCardinalityAccessor},
+            string::StringColumnData,
             ArcColumnWrapper, ColumnData, VectorColumnData,
         },
         SqlType, Value, ValueRef,
@@ -174,7 +175,9 @@ impl Default for LowCardinalityInternals {
     fn default() -> Self {
         LowCardinalityInternals {
             index: ptr::null_mut(),
-            accessor: unsafe { mem::transmute([ptr::null_mut::<()>(), ptr::null_mut()]) },
+            // A null data pointer with a real vtable: a null vtable is not a valid
+            // `*const dyn` value.
+            accessor: ptr::null::<StringColumnData>() as *const dyn LowCardinalityAccessor,
         }
     }
 }
@@ -328,7 +331,7 @@ impl ColumnData for LowCardinalityColumnData {
         }
     }
 
-    fn at(&self, index: usize) -> ValueRef {
+    fn at(&self, index: usize) -> ValueRef<'_> {
         let ix = self.index.get_by_index(index);
         self.inner.at(ix)
     }

@@ -23,6 +23,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 #[cfg(all(feature = "_tls", feature = "tokio_io"))]
 type SecureTcpStream = TlsStream<TcpStream>;
 
+// One value per connection, so the size of the TLS variant does not matter.
+#[allow(clippy::large_enum_variant)]
 #[pin_project(project = StreamProj)]
 pub(crate) enum Stream {
     Plain(#[pin] TcpStream),

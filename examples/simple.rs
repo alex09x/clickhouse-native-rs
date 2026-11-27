@@ -1,9 +1,9 @@
-use clickhouse_rs::{row, types::Block, Pool};
+use clickhouse_native_rs::{row, types::Block, Pool};
 use futures_util::StreamExt;
 use std::{env, error::Error};
 
 async fn execute(database_url: String) -> Result<(), Box<dyn Error>> {
-    env::set_var("RUST_LOG", "clickhouse_rs=debug");
+    env::set_var("RUST_LOG", "clickhouse_native_rs=debug");
     env_logger::init();
 
     let ddl = r"

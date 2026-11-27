@@ -1,29 +1,30 @@
-//! ## clickhouse-rs
-//! Asynchronous [Yandex ClickHouse](https://clickhouse.yandex/) client library for rust programming language.
+//! ## clickhouse-native-rs
+//! Asynchronous [ClickHouse](https://clickhouse.com/) client for Rust over the native TCP protocol.
+//!
+//! This crate continues [clickhouse-rs](https://github.com/suharev7/clickhouse-rs)
+//! by Mikhail Sukharev.
 //!
 //! ### Installation
-//! Library hosted on [crates.io](https://crates.io/crates/clickhouse-rs/).
 //!
 //! ```toml
 //! [dependencies]
-//! clickhouse-rs = "*"
+//! clickhouse-native-rs = "*"
 //! ```
 //!
 //! ### Supported data types
 //!
-//! * Date
-//! * DateTime
-//! * Decimal(P, S)
+//! * Bool
+//! * UInt8, UInt16, UInt32, UInt64, UInt128, Int8, Int16, Int32, Int64, Int128
 //! * Float32, Float64
+//! * Decimal(P, S) with P up to 18
 //! * String, FixedString(N)
-//! * UInt8, UInt16, UInt32, UInt64, Int8, Int16, Int32, Int64
-//! * Nullable(T)
-//! * Array(UInt/Int/String/Date/DateTime)
+//! * Date, DateTime, DateTime64
+//! * IPv4, IPv6, UUID
+//! * Enum8, Enum16
+//! * Nullable(T), Array(T), LowCardinality(T), Map(K, V)
 //! * SimpleAggregateFunction(F, T)
-//! * IPv4/IPv6
-//! * UUID
 //!
-//! ### DNS
+//! ### Connection URL
 //!
 //! ```url
 //! schema://user:password@host[:port]/database?param1=value1&...&paramN=valueN
@@ -35,12 +36,10 @@
 //!     * `none`
 //!     * `lz4`
 //!
-//! - `readonly` - Restricts permissions for read data, write data and change settings queries. (defaults to `none`). Possible choices:
-//!     * `0` - All queries are allowed.
-//!     * `1` - Only read data queries are allowed.
-//!     * `2` - Read data and change settings queries are allowed.
-//!
 //! - `connection_timeout` - Timeout for connection (defaults to `500 ms`)
+//! - `query_timeout` - Timeout for queries (defaults to `180 sec`).
+//! - `insert_timeout` - Timeout for inserts (defaults to `180 sec`).
+//! - `execute_timeout` - Timeout for execute (defaults to `180 sec`).
 //! - `keepalive` - TCP keep alive timeout in milliseconds.
 //! - `nodelay` - Whether to enable `TCP_NODELAY` (defaults to `true`).
 //!
@@ -54,6 +53,12 @@
 //!
 //! - `alt_hosts` - Comma separated list of single address host for load-balancing.
 //!
+//! - `secure` - Use TLS (needs a `tls-*` feature).
+//! - `skip_verify` - Do not verify the server certificate (needs a `tls-*` feature).
+//!
+//! Any other parameter is sent to the server as a query setting, for example
+//! `readonly=1` or `max_threads=4`.
+//!
 //! example:
 //! ```url
 //! tcp://user:password@host:9000/clicks?compression=lz4&ping_timeout=42ms
@@ -61,7 +66,7 @@
 //!
 //! ## Optional features
 //!
-//! `clickhouse-rs` puts some functionality behind optional features to optimize compile time
+//! Some functionality sits behind optional features to keep compile time down
 //! for the most common use cases. The following features are available.
 //!
 //! - `tokio_io` *(enabled by default)* — I/O based on [Tokio](https://tokio.rs/).
@@ -73,7 +78,7 @@
 //!
 //! ```rust
 //! # use std::env;
-//! use clickhouse_rs::{Block, Pool, errors::Error};
+//! use clickhouse_native_rs::{Block, Pool, errors::Error};
 //!
 //! #[tokio::main]
 //! async fn main() -> Result<(), Error> {
@@ -110,7 +115,9 @@
 #![recursion_limit = "1024"]
 
 #[cfg(all(feature = "tls-native-tls", feature = "tls-rustls"))]
-compile_error!("tls-native-tls and tls-rustls are mutually exclusive and cannot be enabled together");
+compile_error!(
+    "tls-native-tls and tls-rustls are mutually exclusive and cannot be enabled together"
+);
 
 use std::{fmt, future::Future, time::Duration};
 
@@ -152,7 +159,7 @@ pub mod types;
 /// This macro is a convenient way to pass row into a block.
 ///
 /// ```rust
-/// # use clickhouse_rs::{Block, row, errors::Error};
+/// # use clickhouse_native_rs::{Block, row, errors::Error};
 /// # fn make_block() -> Result<(), Error> {
 ///       let mut block = Block::new();
 ///       block.push(row!{customer_id: 1, amount: 2, account_name: "foo"})?;
@@ -168,7 +175,7 @@ pub mod types;
 /// with `=>` to pass an expression as column name:
 ///
 /// ```rust
-/// # use clickhouse_rs::{Block, row, errors::Error};
+/// # use clickhouse_native_rs::{Block, row, errors::Error};
 /// # fn make_block() -> Result<(), Error> {
 ///       let mut block = Block::new();
 ///       block.push(row!{"customer.id" => 1, amount: 2, "account.name" => "foo"})?;
@@ -183,7 +190,7 @@ pub mod types;
 /// You can also use `Vec<(String, Value)>` to construct a row and insert it into a block:
 ///
 /// ```rust
-/// # use clickhouse_rs::{Block, errors::Error, types::Value};
+/// # use clickhouse_native_rs::{Block, errors::Error, types::Value};
 /// # fn make_block() -> Result<(), Error> {
 ///       let mut block = Block::new();
 ///       for i in 1..10 {
@@ -280,7 +287,7 @@ impl Client {
 
                 info!("try to connect to {}", addr);
                 if addr.port() == Some(8123) {
-                    warn!("You should use port 9000 instead of 8123 because clickhouse-rs work through the binary interface.");
+                    warn!("Port 8123 is the HTTP interface; this client speaks the native TCP protocol (port 9000 by default).");
                 }
                 let mut stream = ConnectingStream::new(addr, &options).await?;
                 stream.set_nodelay(options.nodelay)?;
@@ -308,7 +315,7 @@ impl Client {
 impl ClientHandle {
     pub(crate) async fn hello(&mut self) -> Result<()> {
         let context = self.context.clone();
-        info!("[hello] -> {:?}", &context);
+        info!("[hello] -> {:?}", context);
 
         let mut h = None;
         let mut info = None;
@@ -317,7 +324,7 @@ impl ClientHandle {
         while let Some(packet) = stream.next().await {
             match packet {
                 Ok(Packet::Hello(inner, server_info)) => {
-                    info!("[hello] <- {:?}", &server_info);
+                    info!("[hello] <- {:?}", server_info);
                     h = Some(inner);
                     info = Some(server_info);
                 }
@@ -370,7 +377,7 @@ impl ClientHandle {
     }
 
     /// Executes Clickhouse `query` on Conn.
-    pub fn query<Q>(&mut self, sql: Q) -> QueryResult
+    pub fn query<Q>(&mut self, sql: Q) -> QueryResult<'_>
     where
         Query: From<Q>,
     {
@@ -607,7 +614,7 @@ impl ClientHandle {
     fn get_inner(&mut self) -> Result<ClickhouseTransport> {
         self.inner
             .take()
-            .ok_or_else(|| Error::Connection(ConnectionError::Broken))
+            .ok_or(Error::Connection(ConnectionError::Broken))
     }
 }
 
