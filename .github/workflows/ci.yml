@@ -1,0 +1,140 @@
+# clickhouse-native-rs — CI: lint, and tests against current ClickHouse releases
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/clickhouse-native-rs
+# SPDX-License-Identifier: MIT
+
+name: CI
+
+on:
+  push:
+    branches: [async-await]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  MITTS_VERSION: "0.5.9"
+  MITTS_NO_SOURCE_FALLBACK: "1"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  lint:
+    name: fmt and clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Format
+        run: mitts fmt --all --check
+      - name: Clippy (default features)
+        run: mitts clippy --all-targets -- -D warnings
+      - name: Clippy (tls-rustls)
+        run: mitts clippy --all-targets --features tls-rustls -- -D warnings
+      - name: Clippy (tls-native-tls)
+        run: mitts clippy --all-targets --features tls-native-tls -- -D warnings
+      - name: Clippy (async_std)
+        run: mitts clippy --all-targets --no-default-features --features async_std -- -D warnings
+
+  test:
+    name: tests, ClickHouse ${{ matrix.clickhouse }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two LTS releases and the latest stable one.
+        clickhouse: ["26.3", "26.8", "26.11"]
+    services:
+      clickhouse:
+        image: clickhouse/clickhouse-server:${{ matrix.clickhouse }}
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports:
+          - 9000:9000
+        options: >-
+          --ulimit nofile=262144:262144
+          --health-cmd "clickhouse-client -q 'SELECT 1'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      # ClickHouse 26.11 compresses its responses with ZSTD by default, and the
+      # client reads only LZ4 so far; the session setting keeps the server on LZ4.
+      DATABASE_URL: "tcp://localhost:9000?compression=lz4&ping_timeout=2s&retry_timeout=3s&network_compression_method=lz4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Server version
+        run: docker exec "${{ job.services.clickhouse.id }}" clickhouse-client -q "SELECT version()"
+      - name: Test
+        run: mitts test
+
+  test-tls:
+    name: tests over TLS (${{ matrix.tls }}), ClickHouse 26.11
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tls: [tls-rustls, tls-native-tls]
+    env:
+      # Not every test reads a secure URL from its own default, so set it here.
+      # native-tls sometimes needs more than the default 500 ms to connect.
+      DATABASE_URL: "tcp://localhost:9440?compression=lz4&ping_timeout=2s&retry_timeout=3s&secure=true&skip_verify=true&connection_timeout=5s&network_compression_method=lz4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # A service container would start before the checkout, and the server needs
+      # the certificate script and config from the repository.
+      - name: Start ClickHouse with TLS
+        run: |
+          docker run --detach --name clickhouse --network host \
+            --ulimit nofile=262144:262144 \
+            -e CLICKHOUSE_SKIP_USER_SETUP=1 \
+            -v ./extras/ci/generate_certs.sh:/docker-entrypoint-initdb.d/generate_certs.sh \
+            -v ./extras/ci/overrides.xml:/etc/clickhouse-server/config.d/overrides.xml \
+            -e CH_SSL_CERTIFICATE=/etc/clickhouse-server/config.d/server.crt \
+            -e CH_SSL_PRIVATE_KEY=/etc/clickhouse-server/config.d/server.key \
+            clickhouse/clickhouse-server:26.11
+      - name: Install Mitts
+        run: |
+          set -eu
+          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
+          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Wait for the secure port
+        run: |
+          for _ in $(seq 1 60); do
+            if docker exec clickhouse clickhouse-client --secure --port 9440 --accept-invalid-certificate -q "SELECT version()"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs clickhouse | tail -50
+          exit 1
+      - name: Test
+        run: mitts test --features ${{ matrix.tls }}
