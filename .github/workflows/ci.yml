@@ -66,7 +66,7 @@ jobs:
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
-          - 9000:9000
+          - 127.0.0.1:9000:9000
         options: >-
           --ulimit nofile=262144:262144
           --health-cmd "clickhouse-client -q 'SELECT 1'"
@@ -112,7 +112,7 @@ jobs:
       # the certificate script and config from the repository.
       - name: Start ClickHouse with TLS
         run: |
-          docker run --detach --name clickhouse --network host \
+          docker run --detach --name clickhouse -p 127.0.0.1:9440:9440 \
             --ulimit nofile=262144:262144 \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 \
             -v ./extras/ci/generate_certs.sh:/docker-entrypoint-initdb.d/generate_certs.sh \
