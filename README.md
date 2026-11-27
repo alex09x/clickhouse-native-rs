@@ -14,7 +14,7 @@ that moving over is a rename.
 
 ```toml
 [dependencies]
-clickhouse-native-rs = "*"
+clickhouse-native-rs = "1.1"
 ```
 
 The library is imported as `clickhouse_native_rs`:
@@ -29,7 +29,7 @@ Change the dependency and the paths; nothing else is required.
 
 ```toml
 [dependencies]
-clickhouse-native-rs = "*"
+clickhouse-native-rs = "1.1"
 ```
 
 ```rust

@@ -1,0 +1,119 @@
+# clickhouse-native-rs — Release: publish the crate to crates.io for every GitHub release
+# Copyright (c) 2026 Alexander Panasenko
+# Contact: alex@prod.codes
+# Author: https://prod.codes/about/
+# Project: https://github.com/alex09x/clickhouse-native-rs
+# SPDX-License-Identifier: MIT
+
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-crates-io
+  cancel-in-progress: false
+
+env:
+  # This job can mint a crates.io token, so Mitts comes from a release archive
+  # checked against a digest pinned here, not from an installer script.
+  MITTS_VERSION: "0.5.9"
+  MITTS_SHA256: "9c118034e39670cc0e5731758c3eeb31d07368b3102f0b3ca96119c5100a91b9"
+
+jobs:
+  publish:
+    name: publish to crates.io
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # crates.io trusted publishing is configured for this workflow and environment.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require a released commit that is on main
+        run: |
+          set -eu
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "The release commit $(git rev-parse HEAD) is not on main" >&2
+            exit 1
+          fi
+
+      - name: Install Mitts
+        run: |
+          set -eu
+          archive="mitts-v${MITTS_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/alex09x/mitts/releases/download/v${MITTS_VERSION}/$archive"
+          echo "$MITTS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$HOME/.local/bin" mitts
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
+
+      - name: Check the tag against the package version
+        id: version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          version=$(mitts metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "clickhouse-native-rs") | .version')
+          if [ -z "$version" ]; then
+            echo "Package clickhouse-native-rs is missing from the manifest" >&2
+            exit 1
+          fi
+          if [ "$TAG" != "v$version" ]; then
+            echo "Release tag $TAG must be v$version, the package version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Skip a version that is already published
+        id: published
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -eu
+          for attempt in 1 2 3 4 5; do
+            if ! status=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 \
+              -A "clickhouse-native-rs release workflow (https://github.com/alex09x/clickhouse-native-rs)" \
+              "https://crates.io/api/v1/crates/clickhouse-native-rs/$VERSION"); then
+              status="no answer"
+            fi
+            case "$status" in
+              200)
+                echo "clickhouse-native-rs $VERSION is already on crates.io"
+                echo "skip=true" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              404)
+                echo "skip=false" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+            esac
+            echo "crates.io answered $status, attempt $attempt" >&2
+            sleep $((attempt * 10))
+          done
+          echo "Could not tell whether $VERSION is already published" >&2
+          exit 1
+
+      - name: Get a crates.io token
+        if: steps.published.outputs.skip != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      - name: Publish
+        if: steps.published.outputs.skip != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: mitts publish
