@@ -43,6 +43,7 @@ pub(crate) mod decimal256;
 mod enums;
 mod factory;
 pub(crate) mod fixed_string;
+mod gather;
 pub(crate) mod interval;
 mod ip;
 pub mod iter;

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::{
     binary::Encoder,
     errors::{Error, FromSqlError, Result},
-    types::{SqlType, Value, ValueRef},
+    types::{column::list::List, SqlType, Value, ValueRef},
 };
 
 pub(crate) type ArcColumnData = Arc<dyn ColumnData + Send + Sync>;
@@ -83,6 +83,32 @@ pub trait ColumnData {
 
     /// The element columns of a tuple column.
     fn tuple_elements(&self) -> Option<&[ArcColumnData]> {
+        None
+    }
+
+    /// The null map (1 for NULL) and the inner column of a nullable column.
+    fn nullable_parts(&self) -> Option<(&[u8], &ArcColumnData)> {
+        None
+    }
+
+    /// The offsets (where each row ends) and the elements of an array column.
+    fn array_parts(&self) -> Option<(&List<u64>, &ArcColumnData)> {
+        None
+    }
+
+    /// The offsets, the keys and the values of a map column.
+    fn map_parts(&self) -> Option<(&List<u64>, &ArcColumnData, &ArcColumnData)> {
+        None
+    }
+
+    /// Writes the picked rows of a LowCardinality column (slot 0 for `None`)
+    /// and returns true; any other column writes nothing and returns false.
+    fn save_low_cardinality_picks(&self, _encoder: &mut Encoder, _picks: &[Option<usize>]) -> bool {
+        false
+    }
+
+    /// The values of a SimpleAggregateFunction column.
+    fn simple_aggregate_inner(&self) -> Option<&ArcColumnData> {
         None
     }
 }

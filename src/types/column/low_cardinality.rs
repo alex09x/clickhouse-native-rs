@@ -339,6 +339,27 @@ impl LowCardinalityColumnData {
 }
 
 impl ColumnData for LowCardinalityColumnData {
+    /// The dictionary as it is, then the keys of the picked rows at their
+    /// width; no rows are no bytes.
+    fn save_low_cardinality_picks(&self, encoder: &mut Encoder, picks: &[Option<usize>]) -> bool {
+        if picks.is_empty() {
+            return true;
+        }
+        let flags = self.index.get_flags();
+        encoder.write(flags);
+        encoder.write(self.inner.len() as u64);
+        self.inner.save(encoder, 0, self.inner.len());
+        encoder.write(picks.len() as u64);
+        let width = 1_usize << (flags & INDEX_TYPE_MASK);
+        for pick in picks {
+            match pick {
+                Some(index) => self.index.save(encoder, *index, index + 1),
+                None => encoder.write_bytes(&[0; 8][..width]),
+            }
+        }
+        true
+    }
+
     fn sql_type(&self) -> SqlType {
         let dictionary_type = self.inner.sql_type();
         if self.nullable {

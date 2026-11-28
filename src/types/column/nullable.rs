@@ -141,4 +141,8 @@ impl ColumnData for NullableColumnData {
     fn get_timezone(&self) -> Option<Tz> {
         self.inner.get_timezone()
     }
+
+    fn nullable_parts(&self) -> Option<(&[u8], &ArcColumnData)> {
+        Some((&self.nulls, &self.inner))
+    }
 }

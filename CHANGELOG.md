@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.15.0 — 2026-11-28
+
+- The client speaks protocol revision 54483 (was 54481; part of #54).
+  - Replicated columns (54482): the server sends the results of `JOIN`,
+    `ARRAY JOIN` and the captures of lambdas (`arrayMap`) as an index per row
+    into the distinct rows (`enable_lazy_columns_replication`, on by
+    default), also over a sparse column; the reader picks the rows into an
+    ordinary column, by the bytes of flat types and the parts of Nullable,
+    Array, Map (duplicate keys kept), Tuple, LowCardinality (its dictionary
+    kept), SimpleAggregateFunction and the geo types.
+  - Sparse Nullable columns (54483, MergeTree's
+    `nullable_serialization_version = 'allow_sparse'`): the values are of
+    the inner type, and the rows between them are NULL.
+
 ## 2.14.0 — 2026-11-28
 
 - The client speaks protocol revision 54481 (was 54480; part of #54). On a
