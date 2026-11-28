@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.8.0 — 2026-11-28
+
+- `LowCardinality(Nullable(T))` columns are read and written. Reading them
+  desynchronised the stream ("unsupported compression method 0x78"), and
+  inserting `Option` values into them failed (#20).
+- `LowCardinality` inside `Array` and `Map` is read and written correctly.
+  Its key version comes before the array offsets in the Native format; it was
+  read after them ("Invalid low cardinality version"), and `Map` worked only
+  while the map had exactly one entry.
+- `Vec<String>`, `Vec<&str>`, dates and numbers can be read from arrays of
+  `LowCardinality(T)`, and `Array(T)` values can be inserted into
+  `Array(LowCardinality(T))`. Values that do not fit a `LowCardinality`
+  column are an error instead of a panic.
+
 ## 1.7.0 — 2026-11-28
 
 - Connecting to the server's HTTP port by mistake fails with "the server
