@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0 — 2026-11-28
+
+- Large INSERTs over TLS no longer hang at random. The client wrote the
+  whole command but never flushed the connection; a TLS stream could keep
+  the last encrypted records in its buffer while the client waited for the
+  reply. The connection is now flushed after each batch of commands (#16).
+
 ## 1.4.0 — 2026-11-28
 
 - ZSTD compresses at the level of the `network_zstd_compression_level`
