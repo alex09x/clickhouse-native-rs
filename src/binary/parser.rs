@@ -356,7 +356,7 @@ mod test {
     }
 
     /// A ProfileEvents or Log packet: uvarint type, empty name, a block.
-    fn service_packet(kind: u64, compression: Compression) -> Vec<u8> {
+    fn service_packet(kind: u64, compression: Compression, revision: u64) -> Vec<u8> {
         use crate::binary::Encoder;
 
         let block = Block::new()
@@ -365,7 +365,7 @@ mod test {
         let mut encoder = Encoder::new();
         encoder.uvarint(kind);
         encoder.string("");
-        block.write(&mut encoder, compression).unwrap();
+        block.write_at(&mut encoder, compression, revision).unwrap();
         encoder.get_buffer()
     }
 
@@ -381,8 +381,8 @@ mod test {
                 revision,
                 compress: true,
             };
-            let mut bytes = service_packet(protocol::SERVER_PROFILE_EVENTS, compression);
-            bytes.extend(service_packet(protocol::SERVER_LOG, compression));
+            let mut bytes = service_packet(protocol::SERVER_PROFILE_EVENTS, compression, revision);
+            bytes.extend(service_packet(protocol::SERVER_LOG, compression, revision));
             bytes.push(protocol::SERVER_PONG as u8);
             let packet = Parser::new(Cursor::new(&bytes[..]), &info).parse_packet(revision);
             assert!(
@@ -397,7 +397,16 @@ mod test {
             revision: crate::client_info::CLICK_HOUSE_REVISION,
             compress: false,
         };
-        let bytes = service_packet(protocol::SERVER_PROFILE_EVENTS, Compression::None);
+        let bytes = service_packet(
+            protocol::SERVER_PROFILE_EVENTS,
+            Compression::None,
+            info.revision,
+        );
+        // It is read whole and dropped, then the next one is not there yet.
+        let mut cursor = Cursor::new(&bytes[..]);
+        let packet = Parser::new(&mut cursor, &info).parse_next(info.revision);
+        assert!(matches!(packet, Ok(None)), "{packet:?}");
+        assert_eq!(cursor.position() as usize, bytes.len());
         let packet = Parser::new(Cursor::new(&bytes[..]), &info).parse_packet(info.revision);
         assert!(packet.unwrap_err().is_would_block());
     }

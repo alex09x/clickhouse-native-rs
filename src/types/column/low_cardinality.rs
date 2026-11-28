@@ -298,12 +298,17 @@ fn read_inner<R: ReadEx>(
     }
 
     let new_index_column: u64 = reader.read_scalar()?;
+    // The dictionary keeps the length before each string at every revision
+    // (`SerializationLowCardinality` uses its type's default serialization).
+    let size_stream = reader.set_string_size_stream(false);
     let inner = <dyn ColumnData>::load_data::<ArcColumnWrapper, _>(
         reader,
         inner_type,
         new_index_column as usize,
         tz,
-    )?;
+    );
+    reader.set_string_size_stream(size_stream);
+    let inner = inner?;
 
     let keys_rows: u64 = reader.read_scalar()?;
     if keys_rows != size as u64 {
@@ -325,6 +330,15 @@ fn read_inner<R: ReadEx>(
 }
 
 impl LowCardinalityColumnData {
+    /// The size of the dictionary and its values, each string after its
+    /// length at every revision.
+    fn save_dictionary(&self, encoder: &mut Encoder) {
+        encoder.write(self.inner.len() as u64);
+        let size_stream = encoder.set_string_size_stream(false);
+        self.inner.save(encoder, 0, self.inner.len());
+        encoder.set_string_size_stream(size_stream);
+    }
+
     /// Maps every dictionary value to its slot; for a nullable column the
     /// NULL slot is left out, NULL values go there directly.
     fn get_value_map(&self) -> HashMap<Value, usize> {
@@ -347,8 +361,7 @@ impl ColumnData for LowCardinalityColumnData {
         }
         let flags = self.index.get_flags();
         encoder.write(flags);
-        encoder.write(self.inner.len() as u64);
-        self.inner.save(encoder, 0, self.inner.len());
+        self.save_dictionary(encoder);
         encoder.write(picks.len() as u64);
         let width = 1_usize << (flags & INDEX_TYPE_MASK);
         for pick in picks {
@@ -375,9 +388,7 @@ impl ColumnData for LowCardinalityColumnData {
         }
 
         encoder.write(self.index.get_flags());
-
-        encoder.write(self.inner.len() as u64);
-        self.inner.save(encoder, 0, self.inner.len());
+        self.save_dictionary(encoder);
 
         encoder.write((end - start) as u64);
         self.index.save(encoder, start, end)

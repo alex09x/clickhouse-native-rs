@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.17.0 — 2026-11-28
+
+- The client speaks protocol revision 54492 (was 54491; part of #54). From
+  it the server sends, and expects in inserts, every String column (also
+  inside Nullable, Array, Map, Tuple and SimpleAggregateFunction, and the
+  values of sparse and replicated columns) as the end offsets of its rows,
+  then all its bytes (`WITH_SIZE_STREAM`). A LowCardinality dictionary keeps
+  a length before each string. Older servers get the old layout.
+- Such a String column is read into one buffer of its exact size instead
+  of zero-filled chunks sized by a guess of 80 bytes a row (part of #41).
+  Strings are written in one pass, each value taken once.
+
 ## 2.16.0 — 2026-11-28
 
 - The client speaks protocol revision 54491 (was 54483; part of #54).

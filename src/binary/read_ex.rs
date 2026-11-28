@@ -14,6 +14,71 @@ pub(crate) trait ReadEx {
     fn skip_string(&mut self) -> Result<()>;
     fn read_uvarint(&mut self) -> Result<u64>;
     fn read_str_into_buffer(&mut self, pool: &mut StringPool) -> Result<()>;
+
+    /// Whether String columns come as the end offsets of their rows, then
+    /// all their bytes (`WITH_SIZE_STREAM`, revision 54492), instead of each
+    /// string after its length.
+    fn string_size_stream(&self) -> bool {
+        false
+    }
+
+    /// Sets that and returns what it was. Only a [`ColumnReader`] keeps it; any
+    /// other reader reads strings after their lengths.
+    fn set_string_size_stream(&mut self, _on: bool) -> bool {
+        false
+    }
+}
+
+/// A reader of column data that knows the layout of its String columns.
+pub(crate) struct ColumnReader<'a, R: ?Sized> {
+    inner: &'a mut R,
+    string_size_stream: bool,
+}
+
+impl<'a, R: ReadEx + ?Sized> ColumnReader<'a, R> {
+    pub(crate) fn new(inner: &'a mut R, string_size_stream: bool) -> Self {
+        ColumnReader {
+            inner,
+            string_size_stream,
+        }
+    }
+}
+
+impl<R: ReadEx + ?Sized> ReadEx for ColumnReader<'_, R> {
+    fn read_bytes(&mut self, rv: &mut [u8]) -> Result<()> {
+        self.inner.read_bytes(rv)
+    }
+
+    fn read_scalar<V>(&mut self) -> Result<V>
+    where
+        V: Copy + Unmarshal<V> + StatBuffer,
+    {
+        self.inner.read_scalar()
+    }
+
+    fn read_string(&mut self) -> Result<String> {
+        self.inner.read_string()
+    }
+
+    fn skip_string(&mut self) -> Result<()> {
+        self.inner.skip_string()
+    }
+
+    fn read_uvarint(&mut self) -> Result<u64> {
+        self.inner.read_uvarint()
+    }
+
+    fn read_str_into_buffer(&mut self, pool: &mut StringPool) -> Result<()> {
+        self.inner.read_str_into_buffer(pool)
+    }
+
+    fn string_size_stream(&self) -> bool {
+        self.string_size_stream
+    }
+
+    fn set_string_size_stream(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.string_size_stream, on)
+    }
 }
 
 const MAX_STACK_BUFFER_LEN: usize = 1024;
@@ -117,7 +182,11 @@ fn read_len<R: ReadEx + ?Sized>(reader: &mut R) -> Result<usize> {
 }
 
 /// `len` bytes, read in parts past `MAX_EAGER_LEN`.
-fn read_vec<R: ReadEx + ?Sized>(reader: &mut R, len: usize) -> Result<Vec<u8>> {
+pub(crate) fn read_vec<R: ReadEx + ?Sized>(reader: &mut R, len: usize) -> Result<Vec<u8>> {
+    // No buffer holds more; waiting for such bytes would never end.
+    if len > isize::MAX as usize {
+        return Err(Error::Driver(DriverError::Overflow));
+    }
     if len <= MAX_EAGER_LEN {
         let mut buffer = vec![0_u8; len];
         reader.read_bytes(&mut buffer)?;
@@ -204,5 +273,10 @@ mod test {
         let mut pool = StringPool::with_capacity(1);
         Cursor::new(&bytes).read_str_into_buffer(&mut pool).unwrap();
         assert_eq!(pool.get(0), &long[..]);
+
+        // A length no buffer can hold is an error, not a wait.
+        let bytes = declared(u64::MAX, b"");
+        let err = Cursor::new(&bytes).read_string().unwrap_err();
+        assert!(matches!(err, Error::Driver(DriverError::Overflow)), "{err}");
     }
 }

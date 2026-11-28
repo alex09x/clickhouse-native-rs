@@ -8,7 +8,7 @@ use std::{
 use chrono_tz::Tz;
 
 use crate::{
-    binary::{protocol, Encoder, ReadEx},
+    binary::{protocol, ColumnReader, Encoder, ReadEx},
     errors::{DriverError, Error, FromSqlError, Result},
     types::{
         column::{
@@ -214,13 +214,23 @@ impl<K: ColumnType> Column<K> {
                 kinds = Some(sparse::Kinds::read(reader, &type_name)?);
             }
         }
+        // Strings come as their sizes, then their bytes, from 54492.
+        let mut reader = ColumnReader::new(
+            reader,
+            revision >= protocol::DBMS_MIN_REVISION_WITH_STRING_WITH_SIZE_STREAM_SERIALIZATION,
+        );
         if size > 0 {
-            state_prefix::read_state_prefix(reader, &type_name)?;
+            state_prefix::read_state_prefix(&mut reader, &type_name)?;
         }
         // No rows are no bytes of data, sparse or not.
         let data = match &kinds {
-            Some(kinds) if size > 0 => sparse::load(reader, &type_name, size, tz, kinds)?,
-            _ => <dyn ColumnData>::load_data::<ArcColumnWrapper, _>(reader, &type_name, size, tz)?,
+            Some(kinds) if size > 0 => sparse::load(&mut reader, &type_name, size, tz, kinds)?,
+            _ => <dyn ColumnData>::load_data::<ArcColumnWrapper, _>(
+                &mut reader,
+                &type_name,
+                size,
+                tz,
+            )?,
         };
         let column = Self {
             name,
@@ -256,7 +266,11 @@ impl<K: ColumnType> Column<K> {
         if len > 0 {
             state_prefix::write_state_prefix(encoder, &sql_type);
         }
+        let size_stream = encoder.set_string_size_stream(
+            revision >= protocol::DBMS_MIN_REVISION_WITH_STRING_WITH_SIZE_STREAM_SERIALIZATION,
+        );
         self.data.save(encoder, 0, len);
+        encoder.set_string_size_stream(size_stream);
     }
 
     #[inline(always)]

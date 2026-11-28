@@ -59,6 +59,31 @@ impl StringPool {
         }
     }
 
+    /// The strings of `chunk` that end at `ends`, one after another from the
+    /// start of the chunk; `None` when an end goes back or past the chunk.
+    pub(crate) fn from_chunk(chunk: Vec<u8>, ends: &[u64]) -> Option<StringPool> {
+        let mut pointers = Vec::with_capacity(ends.len());
+        let mut start = 0;
+        for &end in ends {
+            let end = usize::try_from(end).ok()?;
+            if end < start || end > chunk.len() {
+                return None;
+            }
+            pointers.push(StringPtr {
+                chunk: 0,
+                shift: start,
+                len: end - start,
+            });
+            start = end;
+        }
+        Some(StringPool {
+            position: chunk.len(),
+            chunks: vec![chunk],
+            pointers,
+            capacity: APPEND_CAPACITY,
+        })
+    }
+
     pub(crate) fn allocate(&mut self, size: usize) -> &mut [u8] {
         if self.free_space() < size || self.chunks.is_empty() {
             self.reserve(size);
@@ -177,5 +202,15 @@ mod test {
 
         let empty = StringPool::from(Vec::<String>::new());
         assert_eq!(empty.len(), 0);
+    }
+
+    #[test]
+    fn test_from_chunk() {
+        let pool = StringPool::from_chunk(b"abcd".to_vec(), &[1, 1, 4]).unwrap();
+        let strings: Vec<&[u8]> = (0..pool.len()).map(|i| pool.get(i)).collect();
+        assert_eq!(strings, [&b"a"[..], b"", b"bcd"]);
+        // Ends that go back or past the bytes are no pool.
+        assert!(StringPool::from_chunk(b"abcd".to_vec(), &[2, 1]).is_none());
+        assert!(StringPool::from_chunk(b"abcd".to_vec(), &[5]).is_none());
     }
 }
