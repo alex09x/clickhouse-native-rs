@@ -170,7 +170,7 @@ pub(crate) fn parse_tuple_type(source: &str) -> Option<Vec<(Option<&str>, &str)>
 
 /// Splits at the commas outside parentheses and quotes, as in
 /// `UInt8, Enum8('a,b' = 1), Map(String, UInt8)`.
-fn split_top_level(body: &str) -> Option<Vec<&str>> {
+pub(crate) fn split_top_level(body: &str) -> Option<Vec<&str>> {
     let mut parts = Vec::new();
     let mut depth = 0_usize;
     let mut quote: Option<char> = None;

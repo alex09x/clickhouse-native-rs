@@ -33,6 +33,7 @@ use crate::{
             string::StringColumnData,
             time::{self, TimeColumnData},
             tuple::{self, parse_tuple_type, TupleColumnData},
+            variant::{parse_variant_type, VariantColumnData},
             ArcColumnWrapper, BoxColumnWrapper, ColumnWrapper,
         },
         decimal::NoBits,
@@ -103,7 +104,9 @@ impl dyn ColumnData {
             "MultiLineString" => W::wrap(ArrayColumnData::load(reader, "LineString", size, tz)?),
             "MultiPolygon" => W::wrap(ArrayColumnData::load(reader, "Polygon", size, tz)?),
             _ => {
-                if let Some(elements) = parse_tuple_type(type_name) {
+                if let Some(types) = parse_variant_type(type_name) {
+                    W::wrap(VariantColumnData::load(reader, types, size, tz)?)
+                } else if let Some(elements) = parse_tuple_type(type_name) {
                     W::wrap(TupleColumnData::load(reader, elements, size, tz)?)
                 } else if let Some(kind) = IntervalKind::from_type_name(type_name) {
                     W::wrap(IntervalColumnData::load(reader, kind, size)?)
@@ -287,6 +290,9 @@ impl dyn ColumnData {
                     elements: columns,
                     names,
                 })
+            }
+            SqlType::Variant(types) => {
+                W::wrap(VariantColumnData::empty(&types, timezone, capacity)?)
             }
             SqlType::LowCardinality(inner) => {
                 W::wrap(

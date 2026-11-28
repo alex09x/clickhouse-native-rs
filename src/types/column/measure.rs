@@ -43,6 +43,7 @@ use crate::{
             sparse::{tuple_elements, Kinds, END_OF_GRANULE},
             state_prefix::LOW_CARDINALITY_VERSION,
             tuple::{parse_tuple_type, POINT},
+            variant::{parse_variant_type, BASIC_DISCRIMINATORS, NULL_DISCRIMINATOR},
         },
         decimal::NoBits,
         IntervalKind,
@@ -100,6 +101,10 @@ enum Scanned {
     SparseGroups(usize),
     Indexes(usize),
     Offsets(usize),
+    /// The rows of each alternative of a Variant: `Scan::value` of
+    /// `Alternative(rows, index)`, once `Alternatives(rows)` is there.
+    Alternatives(usize),
+    Alternative(usize, usize),
 }
 
 /// The scans of a column, by where they start and what they go over.
@@ -226,11 +231,13 @@ fn column(bytes: &[u8], start: usize, rows: usize, revision: u64, scans: &mut Sc
     if rows == 0 {
         return data(bytes, pos, &type_name, 0, size_stream, scans);
     }
-    // Each key version as it comes: one the reader rejects is its to report.
+    // Each prefix as it comes: one the reader rejects is its to report.
+    let mut expected = Vec::new();
+    state_prefixes(&type_name, &mut expected);
     let mut pos = pos;
-    for _ in 0..state_prefixes(&type_name) {
+    for value in expected {
         let end = need(bytes, pos, 8)?;
-        if u64_at(bytes, pos) != LOW_CARDINALITY_VERSION {
+        if u64_at(bytes, pos) != value {
             return Err(Stop::Unknown);
         }
         pos = end;
@@ -241,26 +248,30 @@ fn column(bytes: &[u8], start: usize, rows: usize, revision: u64, scans: &mut Sc
     }
 }
 
-/// The number of state prefixes of a column, as `read_state_prefix` reads
-/// them: one for each LowCardinality in its type.
-fn state_prefixes(type_name: &str) -> usize {
+/// The state prefixes of a column, as `read_state_prefix` reads them, by the
+/// value each must have: the key version of a LowCardinality, the
+/// discriminators' mode of a Variant before those of its alternatives.
+fn state_prefixes(type_name: &str, expected: &mut Vec<u64>) {
     if parse_low_cardinality(type_name).is_some() {
-        1
+        expected.push(LOW_CARDINALITY_VERSION);
     } else if let Some(inner) = parse_nullable_type(type_name) {
-        state_prefixes(inner)
+        state_prefixes(inner, expected);
     } else if let Some(inner) = parse_array_type(type_name) {
-        state_prefixes(inner)
+        state_prefixes(inner, expected);
     } else if let Some((keys, values)) = parse_map_type(type_name) {
-        state_prefixes(keys) + state_prefixes(values)
+        state_prefixes(keys, expected);
+        state_prefixes(values, expected);
     } else if let Some((_, inner)) = parse_simple_agg_fun(type_name) {
-        state_prefixes(inner)
+        state_prefixes(inner, expected);
     } else if let Some(elements) = parse_tuple_type(type_name) {
-        elements
-            .into_iter()
-            .map(|(_, element)| state_prefixes(element))
-            .sum()
-    } else {
-        0
+        for (_, element) in elements {
+            state_prefixes(element, expected);
+        }
+    } else if let Some(types) = parse_variant_type(type_name) {
+        expected.push(BASIC_DISCRIMINATORS);
+        for variant in types {
+            state_prefixes(variant, expected);
+        }
     }
 }
 
@@ -458,6 +469,16 @@ fn data(
     if let Some(type_name) = geo {
         return data(bytes, pos, type_name, rows, size_stream, scans);
     }
+    // A discriminator per row, then the rows of each alternative.
+    if let Some(types) = parse_variant_type(type_name) {
+        let end = fixed(bytes, pos, rows, 1)?;
+        let counts = alternative_rows(&bytes[pos..end], pos, types.len(), scans)?;
+        let mut pos = end;
+        for (variant, count) in types.into_iter().zip(counts) {
+            pos = data(bytes, pos, variant, count, size_stream, scans)?;
+        }
+        return Ok(pos);
+    }
     if let Some(elements) = parse_tuple_type(type_name) {
         let mut pos = pos;
         for (_, element) in elements {
@@ -485,6 +506,44 @@ fn data(
         return low_cardinality(bytes, pos, inner, rows, scans);
     }
     Err(Stop::Unknown)
+}
+
+/// How many rows of each of `alternatives` the discriminators at `pos` hold,
+/// counted once.
+fn alternative_rows(
+    discriminators: &[u8],
+    pos: usize,
+    alternatives: usize,
+    scans: &mut Scans,
+) -> std::result::Result<Vec<usize>, Stop> {
+    let rows = discriminators.len();
+    if scans.contains_key(&(pos, Scanned::Alternatives(rows))) {
+        return Ok((0..alternatives)
+            .map(|index| {
+                scans
+                    .get(&(pos, Scanned::Alternative(rows, index)))
+                    .map_or(0, |scan| scan.value as usize)
+            })
+            .collect());
+    }
+    let mut counts = vec![0_usize; alternatives];
+    for &discriminator in discriminators {
+        if discriminator == NULL_DISCRIMINATOR {
+            continue;
+        }
+        match counts.get_mut(usize::from(discriminator)) {
+            Some(count) => *count += 1,
+            // One past the types is the reader's error to report.
+            None => return Err(Stop::Unknown),
+        }
+    }
+    for (index, &count) in counts.iter().enumerate() {
+        let mut scan = Scan::at(pos);
+        scan.value = count as u64;
+        scans.insert((pos, Scanned::Alternative(rows, index)), scan);
+    }
+    scans.insert((pos, Scanned::Alternatives(rows)), Scan::at(pos));
+    Ok(counts)
 }
 
 /// Whether the time zone a type names, if it names one, is one the reader
@@ -862,11 +921,17 @@ mod test {
             column(&bytes, 0, 1, 54492, &mut Scans::new()),
             Err(Stop::Unknown)
         );
-        assert_eq!(state_prefixes("Array(LowCardinality(String))"), 1);
+        let prefixes = |type_name| {
+            let mut expected = Vec::new();
+            state_prefixes(type_name, &mut expected);
+            expected
+        };
+        assert_eq!(prefixes("Array(LowCardinality(String))"), [1]);
         assert_eq!(
-            state_prefixes("Tuple(LowCardinality(String), Map(String, LowCardinality(UInt8)))"),
-            2
+            prefixes("Tuple(LowCardinality(String), Map(String, LowCardinality(UInt8)))"),
+            [1, 1]
         );
+        assert_eq!(prefixes("Variant(LowCardinality(String), UInt8)"), [0, 1]);
     }
 
     #[test]

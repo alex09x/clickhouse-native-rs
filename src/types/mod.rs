@@ -375,6 +375,11 @@ pub enum SqlType {
     Map(&'static SqlType, &'static SqlType),
     /// The elements of a tuple, with their names in a named tuple.
     Tuple(Vec<(Option<String>, &'static SqlType)>),
+    /// A value of one of the types, or NULL. Each alternative has its name as
+    /// the server writes it (a `Point` is read as a tuple, a `DateTime('UTC')`
+    /// as a `DateTime`), and the Variant is named and written in the order of
+    /// those names, as the server reads it.
+    Variant(Vec<(String, &'static SqlType)>),
 }
 
 lazy_static! {
@@ -501,6 +506,13 @@ impl SqlType {
                     })
                     .collect();
                 format!("Tuple({})", elements.join(", ")).into()
+            }
+            // In the order of the names, which the server reads it in.
+            SqlType::Variant(alternatives) => {
+                let mut names: Vec<&str> =
+                    alternatives.iter().map(|(name, _)| name.as_str()).collect();
+                names.sort_unstable();
+                format!("Variant({})", names.join(", ")).into()
             }
         }
     }

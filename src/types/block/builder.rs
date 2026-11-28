@@ -161,15 +161,28 @@ fn put_param<K: ColumnType>(
 /// Checks a value against the column it goes to: an existing one, or the one
 /// `put_param` makes from the value.
 fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Result<()> {
+    let column = key
+        .get_index(&block.columns)
+        .ok()
+        .map(|index| &block.columns[index]);
+    let sql_type = match column {
+        Some(column) => column.sql_type(),
+        None => SqlType::from(value.clone()),
+    };
+    let invalid = |dst: &SqlType| {
+        Err(Error::FromSql(FromSqlError::InvalidType {
+            src: SqlType::from(value.clone()).to_string(),
+            dst: dst.to_string(),
+        }))
+    };
+    // A value no alternative of a Variant takes, at any depth, is an error,
+    // not a panic: in the column it goes to, or the one made from it.
+    if !crate::types::column::variant::variants_take(&sql_type, value) {
+        return invalid(&sql_type);
+    }
     // A value that is not a tuple goes into a tuple column only as an error.
-    if let Ok(col_index) = key.get_index(&block.columns) {
-        let column = &block.columns[col_index];
-        if column.is_tuple() && !matches!(value, Value::Tuple(_)) {
-            return Err(Error::FromSql(FromSqlError::InvalidType {
-                src: SqlType::from(value.clone()).to_string(),
-                dst: column.sql_type().to_string(),
-            }));
-        }
+    if column.is_some_and(|column| column.is_tuple()) && !matches!(value, Value::Tuple(_)) {
+        return invalid(&sql_type);
     }
     if !may_hold_decimal(value)
         && !matches!(
@@ -179,18 +192,11 @@ fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Res
     {
         return Ok(());
     }
-    let sql_type = match key.get_index(&block.columns) {
-        Ok(col_index) => block.columns[col_index].sql_type(),
-        Err(_) => SqlType::from(value.clone()),
-    };
     // A date that does not fit would wrap around in a Date column.
     if !tuple_shape_fits(&sql_type, value)
         || (has_checked_leaf(&sql_type) && !leaves_fit(&sql_type, value))
     {
-        return Err(Error::FromSql(FromSqlError::InvalidType {
-            src: SqlType::from(value.clone()).to_string(),
-            dst: sql_type.to_string(),
-        }));
+        return invalid(&sql_type);
     }
     check_decimal_push(key, &sql_type, value)
 }

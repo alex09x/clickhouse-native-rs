@@ -235,6 +235,8 @@ impl Value {
                     .map(|(_, element)| Value::default(element.clone()))
                     .collect(),
             )),
+            // NULL, as the server fills a Variant.
+            sql_type @ SqlType::Variant(_) => Value::Nullable(Either::Left(sql_type.into())),
         }
     }
 }

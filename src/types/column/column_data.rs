@@ -111,6 +111,12 @@ pub trait ColumnData {
     fn simple_aggregate_inner(&self) -> Option<&ArcColumnData> {
         None
     }
+
+    /// The discriminators, the row of each row in its alternative and the
+    /// alternatives of a Variant column.
+    fn variant_parts(&self) -> Option<(&[u8], &[usize], &[ArcColumnData])> {
+        None
+    }
 }
 
 /// The column behind `column`, copied first when it is shared, so that a

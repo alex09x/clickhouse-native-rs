@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.19.0 — 2026-11-28
+
+- `Variant(T1, T2, ...)` columns (#37), `SqlType::Variant`:
+  - A row holds a value of one of the types, or NULL. It is read as an
+    `Option` of the row's type; a row of another type is a conversion error.
+  - A column of one of the types, or a Nullable of one, is inserted into a
+    Variant column; a block read from the server is written back as it came,
+    also into a Variant with more alternatives.
+  - Replicated (JOIN) and other gathered Variant columns are picked
+    alternative by alternative.
+  - Each alternative keeps the name the server gave it (a `Point` is read as
+    a tuple, a `DateTime('UTC')` as a `DateTime`), and a Variant is written
+    with those names in their order: the server reads it in that order and
+    converts between Variants only when they have the same alternatives.
+  - The Native form: the discriminators' mode (one per row) in the state
+    prefix, a discriminator per row (255 for NULL), then the rows of each
+    alternative in the order of the type name.
+- The Performance section of the README compares this client with
+  klickhouse, clickhouse-arrow and the HTTP clickhouse crate (#42).
+
 ## 2.18.0 — 2026-11-28
 
 - A Data, Totals or Extremes packet that arrives in parts is no longer
