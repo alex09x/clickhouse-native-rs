@@ -18,7 +18,7 @@ use std::io::Write;
 
 use either::Either;
 
-use crate::types::Value;
+use crate::types::{Value, ValueRef};
 
 /// The text of `value` as a query parameter.
 pub(crate) fn param_text(value: &Value) -> Vec<u8> {
@@ -61,6 +61,11 @@ fn write_value(value: &Value, out: &mut Vec<u8>, quoted: bool) {
         }
         Value::Array(_, values) => write_all(b'[', values.iter(), b']', out),
         Value::Tuple(values) => write_all(b'(', values.iter(), b')', out),
+        Value::Json(_) => {
+            let text = ValueRef::from(value).to_string();
+            write_string(text.as_bytes(), out, quoted);
+            Ok(())
+        }
         Value::Map(_, _, entries) => {
             out.push(b'{');
             for (index, (key, value)) in entries.iter().enumerate() {

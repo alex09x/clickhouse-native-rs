@@ -28,6 +28,7 @@ use crate::{
             column_data::{ArcColumnData, ColumnData},
             dynamic::{parse_resolved_dynamic, SHARED_VARIANT},
             factory::{parse_array_type, parse_map_type, parse_simple_agg_fun},
+            json::{parse_resolved_json, ResolvedJson},
             list::List,
             tuple::{parse_tuple_type, POINT},
             variant::{parse_variant_type, NULL_DISCRIMINATOR},
@@ -90,6 +91,38 @@ fn write_picks(
 ) -> Result<()> {
     let type_name = canonical(type_name);
     let type_name = type_name.as_ref();
+    // A JSON's paths one after another, then the shared data, empty in every
+    // row; the default is an empty object. As text, a string per row.
+    if let Some(json) = parse_resolved_json(type_name) {
+        match json {
+            ResolvedJson::Text { .. } => {
+                for pick in picks {
+                    match pick {
+                        Some(index) => values.save(encoder, *index, index + 1),
+                        None => encoder.string("{}"),
+                    }
+                }
+                return Ok(());
+            }
+            ResolvedJson::Paths { typed, dynamic, .. } => {
+                if let Some((typed_columns, dynamic_columns)) = values.json_parts() {
+                    if typed_columns.len() == typed.len() && dynamic_columns.len() == dynamic.len()
+                    {
+                        let columns = typed_columns.iter().chain(dynamic_columns);
+                        for ((_, column), (_, path_type)) in
+                            columns.zip(typed.iter().chain(&dynamic))
+                        {
+                            write_picks(&**column, picks, path_type, tz, encoder)?;
+                        }
+                        for _ in picks {
+                            encoder.write(0_u64);
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
     let sql_type = values.sql_type();
     if is_flat(&sql_type) {
         // A value's bytes are the same alone as among others, and the
@@ -251,6 +284,7 @@ fn is_flat(sql_type: &SqlType) -> bool {
             | SqlType::SimpleAggregateFunction(..)
             | SqlType::Variant(_)
             | SqlType::Dynamic(_)
+            | SqlType::Json(_)
     )
 }
 

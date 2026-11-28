@@ -103,22 +103,24 @@ impl VariantColumnData {
         size: usize,
         tz: Tz,
     ) -> Result<Self> {
-        Self::load_as(reader, types, size, tz, |name| name)
+        Self::load_as(reader, types, size, tz, |name| name, |_, _| Ok(()))
     }
 
     /// Loads a Variant of the alternatives `names`, each loaded as the type
     /// `load_type` gives for its name (that of a Dynamic's `SharedVariant` is
-    /// a String).
-    pub(crate) fn load_as<'a, R, F>(
+    /// a String) once `check` takes its number of rows.
+    pub(crate) fn load_as<'a, R, F, C>(
         reader: &mut R,
         names: Vec<&'a str>,
         size: usize,
         tz: Tz,
         load_type: F,
+        check: C,
     ) -> Result<Self>
     where
         R: ReadEx,
         F: Fn(&'a str) -> &'a str,
+        C: Fn(&str, usize) -> Result<()>,
     {
         let mut discriminators = vec![0_u8; size];
         reader.read_bytes(&mut discriminators)?;
@@ -144,6 +146,7 @@ impl VariantColumnData {
         let mut variants = Vec::with_capacity(names.len());
         let mut alternatives = Vec::with_capacity(names.len());
         for (name, rows) in names.into_iter().zip(counts) {
+            check(name, rows)?;
             let variant = <dyn ColumnData>::load_data::<ArcColumnWrapper, _>(
                 reader,
                 load_type(name),
@@ -268,13 +271,6 @@ impl VariantColumnData {
         }
     }
 
-    /// The index of the alternative named `name`.
-    pub(crate) fn alternative_named(&self, name: &str) -> Option<usize> {
-        self.alternatives()
-            .iter()
-            .position(|(alternative, _)| alternative == name)
-    }
-
     /// The alternative of `sql_type`, other than the one named `other_than`.
     pub(crate) fn alternative_of_type(
         &self,
@@ -284,11 +280,6 @@ impl VariantColumnData {
         self.alternatives()
             .iter()
             .position(|(name, alternative)| *alternative == sql_type && name != other_than)
-    }
-
-    /// The rows of alternative `index`.
-    pub(crate) fn rows_of(&self, index: usize) -> usize {
-        self.variants[index].len()
     }
 
     /// Adds an alternative of no rows, and gives its index.

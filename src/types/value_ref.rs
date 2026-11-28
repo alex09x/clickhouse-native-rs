@@ -76,6 +76,9 @@ pub enum ValueRef<'a> {
     ),
     /// The values of a tuple's elements.
     Tuple(Arc<Vec<ValueRef<'a>>>),
+    /// A JSON object: its paths (`a.b` for `{"a": {"b": ...}}`) with their
+    /// values, in the order of the paths.
+    Json(Arc<Vec<(&'a str, ValueRef<'a>)>>),
 }
 
 impl<'a> Hash for ValueRef<'a> {
@@ -170,6 +173,7 @@ impl<'a> PartialEq for ValueRef<'a> {
             (ValueRef::Ipv6(a), ValueRef::Ipv6(b)) => a == b,
             (ValueRef::Uuid(a), ValueRef::Uuid(b)) => a == b,
             (ValueRef::Tuple(a), ValueRef::Tuple(b)) => a == b,
+            (ValueRef::Json(a), ValueRef::Json(b)) => a == b,
             (ValueRef::Map(a1, a2, map1), ValueRef::Map(b1, b2, map2)) => {
                 if map1.len() != map2.len() || a1 != b1 || a2 != b2 {
                     return false;
@@ -274,6 +278,7 @@ impl<'a> fmt::Display for ValueRef<'a> {
                 let cells: Vec<String> = values.iter().map(|v| format!("{v}")).collect();
                 write!(f, "({})", cells.join(", "))
             }
+            ValueRef::Json(paths) => f.write_str(&super::json_text::object_text(paths)),
         }
     }
 }
@@ -327,6 +332,7 @@ impl<'a> From<ValueRef<'a>> for SqlType {
                     .map(|value| (None, SqlType::from(value.clone()).into()))
                     .collect(),
             ),
+            ValueRef::Json(_) => SqlType::Json("JSON".into()),
         }
     }
 }
@@ -421,6 +427,12 @@ impl<'a> From<ValueRef<'a>> for Value {
             ValueRef::Tuple(values) => {
                 Value::Tuple(Arc::new(values.iter().cloned().map(Value::from).collect()))
             }
+            ValueRef::Json(paths) => Value::Json(Arc::new(
+                paths
+                    .iter()
+                    .map(|(path, value)| ((*path).to_owned(), Value::from(value.clone())))
+                    .collect(),
+            )),
         }
     }
 }
@@ -560,6 +572,12 @@ impl<'a> From<&'a Value> for ValueRef<'a> {
             Value::Tuple(values) => {
                 ValueRef::Tuple(Arc::new(values.iter().map(ValueRef::from).collect()))
             }
+            Value::Json(paths) => ValueRef::Json(Arc::new(
+                paths
+                    .iter()
+                    .map(|(path, value)| (path.as_str(), ValueRef::from(value)))
+                    .collect(),
+            )),
         }
     }
 }

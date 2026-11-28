@@ -79,6 +79,9 @@ pub enum Value {
     ),
     /// The values of a tuple's elements.
     Tuple(Arc<Vec<Value>>),
+    /// A JSON object: its paths (`a.b` for `{"a": {"b": ...}}`) with their
+    /// values, in the order of the paths.
+    Json(Arc<Vec<(String, Value)>>),
 }
 
 impl Hash for Value {
@@ -166,6 +169,7 @@ impl PartialEq for Value {
             }
             (Value::Ipv4(a), Value::Ipv4(b)) => *a == *b,
             (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (Value::Json(a), Value::Json(b)) => a == b,
             (Value::Map(ka, va, a), Value::Map(kb, vb, b)) => ka == kb && va == vb && a == b,
             (Value::Ipv6(a), Value::Ipv6(b)) => *a == *b,
             (Value::Uuid(a), Value::Uuid(b)) => *a == *b,
@@ -239,6 +243,8 @@ impl Value {
             sql_type @ (SqlType::Variant(_) | SqlType::Dynamic(_)) => {
                 Value::Nullable(Either::Left(sql_type.into()))
             }
+            // An empty object, as the server fills a JSON.
+            SqlType::Json(_) => Value::Json(Arc::new(Vec::new())),
         }
     }
 }
@@ -246,6 +252,7 @@ impl Value {
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
+            Value::Json(_) => fmt::Display::fmt(&super::ValueRef::from(self), f),
             Value::Bool(ref v) => fmt::Display::fmt(v, f),
             Value::UInt8(ref v) => fmt::Display::fmt(v, f),
             Value::UInt16(ref v) => fmt::Display::fmt(v, f),
@@ -398,6 +405,7 @@ impl From<Value> for SqlType {
                     .map(|value| (None, SqlType::from(value.clone()).into()))
                     .collect(),
             ),
+            Value::Json(_) => SqlType::Json("JSON".into()),
         }
     }
 }

@@ -180,6 +180,19 @@ fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Res
     if !crate::types::column::variant::variants_take(&sql_type, value) {
         return invalid(&sql_type);
     }
+    // A JSON column takes objects, and one of texts texts too.
+    if let Some(column) = column {
+        if matches!(sql_type, SqlType::Json(_)) {
+            let takes = match value {
+                Value::Json(_) => true,
+                Value::String(_) => column.data.json_parts().is_none(),
+                _ => false,
+            };
+            if !takes {
+                return invalid(&sql_type);
+            }
+        }
+    }
     // A value that is not a tuple goes into a tuple column only as an error.
     if column.is_some_and(|column| column.is_tuple()) && !matches!(value, Value::Tuple(_)) {
         return invalid(&sql_type);
@@ -294,5 +307,21 @@ mod test {
             SqlType::DateTime(DateTimeType::Chrono)
         );
         assert_eq!(block.columns[15].sql_type(), SqlType::Decimal(18, 4));
+    }
+
+    #[test]
+    fn test_json_columns_take_objects() {
+        let object =
+            |n: u8| Value::Json(std::sync::Arc::new(vec![("n".to_owned(), Value::from(n))]));
+        let mut block = Block::<Simple>::new();
+        block.push(row! { j: object(1) }).unwrap();
+        block.push(row! { j: object(2) }).unwrap();
+        assert_eq!(block.columns[0].sql_type(), SqlType::Json("JSON".into()));
+        // Anything else is an error, and the block keeps its rows.
+        block.push(row! { j: "{}" }).unwrap_err();
+        block.push(row! { j: 3_u8 }).unwrap_err();
+        assert_eq!(block.row_count(), 2);
+        let text: String = block.get(1, "j").unwrap();
+        assert_eq!(text, r#"{"n":2}"#);
     }
 }

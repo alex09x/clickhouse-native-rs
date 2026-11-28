@@ -1,5 +1,38 @@
 # Changelog
 
+## 2.22.0 — 2026-11-28
+
+- `JSON` and `JSON(...)` columns (#39), `SqlType::Json`, `Value::Json` and
+  `ValueRef::Json`:
+  - A row is an object of paths (`a.b` for `{"a": {"b": ...}}`) and their
+    values: the typed paths of the type with theirs, and the dynamic paths
+    that have one. It is read as `Value::Json` (or `ValueRef::Json`), or as
+    JSON text into a `String` (an array of JSON objects into a
+    `Vec<String>`): paths nested into objects, numbers and booleans as they
+    are, NULL as `null`, other values as the strings the client shows.
+  - A block read from the server is written back with the types of its
+    values; a column of JSON texts (strings) is inserted into a JSON column,
+    which the server parses; `Value::Json` objects can be pushed into a JSON
+    column (a path given twice takes its first value), anything else is an
+    error of `Block::push`.
+  - JSONs in arrays, maps, tuples and in the types of a Dynamic (the server
+    keeps an array of objects as `Array(JSON(...))` in a Dynamic path) are
+    read and written too. Replicated (JOIN) results and blocks that arrive
+    in parts handle JSON columns.
+  - With `output_format_native_write_json_as_string` the server sends a
+    string per row; it is read as the string.
+  - The Native form: in the state prefix, the structure version (2 from
+    revision 54473, 0 before, 1 for text), the number of dynamic paths and
+    their names, then the prefixes of the typed paths, of the dynamic paths
+    (each a Dynamic) and of the shared data; the data is that of each path,
+    then the shared data.
+  - Not read, and an error that says so: the paths past the limit of
+    dynamic paths, which the server keeps with their values in binary in
+    the shared data, and the flattened structure.
+- `FromSql` for `Value`: any value as it is.
+- A Dynamic's values past its limit of types are refused before their
+  bytes are read.
+
 ## 2.21.0 — 2026-11-28
 
 - `Dynamic` and `Dynamic(max_types=N)` columns (#38), `SqlType::Dynamic`:

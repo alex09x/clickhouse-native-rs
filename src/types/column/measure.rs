@@ -38,6 +38,7 @@ use crate::{
                 parse_time64,
             },
             gather::nullable_inner,
+            json::{parse_json_type, parse_resolved_json, ResolvedJson},
             low_cardinality::{
                 HAS_ADDITIONAL_KEYS_BIT, INDEX_TYPE_MASK, NEED_GLOBAL_DICTIONARY_BIT,
             },
@@ -436,6 +437,32 @@ fn data(
     if let Some(type_name) = geo {
         return data(bytes, pos, type_name, rows, size_stream, scans);
     }
+    // A JSON is its typed paths, its dynamic paths and its shared data, or
+    // a string per row; with no rows, no prefix named its paths.
+    if let Some(json) = parse_resolved_json(type_name) {
+        return match json {
+            ResolvedJson::Text { .. } => strings(bytes, pos, rows, false, scans),
+            ResolvedJson::Paths { typed, dynamic, .. } => {
+                let mut pos = pos;
+                for (_, path_type) in typed.iter().chain(&dynamic) {
+                    pos = data(bytes, pos, path_type, rows, size_stream, scans)?;
+                }
+                // The shared data: the reader takes only empty arrays.
+                let end = fixed(bytes, pos, rows, 8)?;
+                if (pos..end).step_by(8).any(|at| u64_at(bytes, at) != 0) {
+                    return Err(Stop::Unknown);
+                }
+                Ok(end)
+            }
+        };
+    }
+    if parse_json_type(type_name).is_some() {
+        return if rows == 0 {
+            Ok(pos)
+        } else {
+            Err(Stop::Unknown)
+        };
+    }
     // A Dynamic is the Variant of its types, the values past its limit
     // strings; with no rows, no prefix named them.
     if let Some((_, variant)) = parse_resolved_dynamic(type_name) {
@@ -497,7 +524,11 @@ fn alternatives(
     let counts = alternative_rows(&bytes[pos..end], pos, types.len(), scans)?;
     let mut pos = end;
     for (variant, count) in types.into_iter().zip(counts) {
+        // The reader refuses the values past a Dynamic's limit.
         let variant = if dynamic && variant == SHARED_VARIANT {
+            if count > 0 {
+                return Err(Stop::Unknown);
+            }
             "String"
         } else {
             variant
@@ -1005,13 +1036,18 @@ mod test {
         encoder.write(1_u64);
         assert_eq!(walked(encoder, 2), Err(Stop::Unknown));
         // A type the reader does not know, in a column of no rows; a Dynamic
-        // of none has no prefix and no data.
-        assert_eq!(walked(header(b"x", "JSON"), 0), Err(Stop::Unknown));
-        let bytes = header(b"x", "Dynamic").get_buffer();
+        // or a JSON of none has no prefix and no data.
         assert_eq!(
-            column(&bytes, 0, 0, 54492, &mut Scans::new()),
-            Ok(bytes.len())
+            walked(header(b"x", "Object('json')"), 0),
+            Err(Stop::Unknown)
         );
+        for type_name in ["Dynamic", "JSON(a UInt8)"] {
+            let bytes = header(b"x", type_name).get_buffer();
+            assert_eq!(
+                column(&bytes, 0, 0, 54492, &mut Scans::new()),
+                Ok(bytes.len())
+            );
+        }
         // The reader takes geo names in any case.
         let mut encoder = header(b"x", "point");
         encoder.write(1.5_f64);
