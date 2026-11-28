@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.13.0 — 2026-11-28
+
+- The reader no longer trusts the lengths and varints the server sends
+  (#55). A string longer than 1 MiB grows as its bytes arrive instead of
+  allocating its declared length at once, so a corrupt length waits for
+  data (or fails) instead of panicking with a capacity overflow or
+  aborting; `skip_string` allocates nothing. A varint longer than ten bytes
+  is an `Overflow` error instead of a shift by 70 bits.
+
 ## 2.12.0 — 2026-11-28
 
 - The client speaks protocol revision 54480 (was 54470; #36).
