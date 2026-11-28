@@ -18,7 +18,7 @@ use pin_project::pin_project;
 
 use crate::{
     binary::Parser,
-    errors::{DriverError, Error, Result},
+    errors::{ConnectionError, DriverError, Error, Result},
     io::{read_to_end::read_to_end, Stream as InnerStream},
     pool::{Inner, Pool},
     types::{Block, Cmd, Packet},
@@ -38,8 +38,10 @@ pub(crate) struct ClickhouseTransport {
     // Inner socket
     #[pin]
     inner: InnerStream,
-    // Set to true when inner.read returns Ok(0);
+    // Set to true when inner.read returns Ok(0) or fails;
     done: bool,
+    // The read failure, reported once the packets read before it are handed over
+    read_error: Option<io::Error>,
     // Buffered read data
     rd: Vec<u8>,
     // Whether the buffer is known to be incomplete
@@ -83,6 +85,7 @@ impl ClickhouseTransport {
         ClickhouseTransport {
             inner,
             done: false,
+            read_error: None,
             rd: vec![],
             buf_is_incomplete: false,
             wr: io::Cursor::new(vec![]),
@@ -100,6 +103,11 @@ impl ClickhouseTransport {
 
     pub(crate) fn set_inside(&self, value: bool) {
         self.status.inside.store(value, Ordering::Release);
+    }
+
+    /// Whether the server has closed its side of the connection.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.done
     }
 
     pub(crate) async fn clear(self) -> Result<Self> {
@@ -123,6 +131,11 @@ impl ClickhouseTransport {
         }
 
         let mut transport = h.ok_or(Error::Driver(DriverError::UnexpectedPacket))?;
+        // The cancellation completed, but a connection the server has closed
+        // cannot carry the next command.
+        if transport.is_closed() {
+            return Err(Error::Connection(ConnectionError::Broken));
+        }
         transport.inconsistent = false;
         Ok(transport)
     }
@@ -297,13 +310,27 @@ impl Stream for ClickhouseTransport {
                     break;
                 }
                 Poll::Ready(Ok(_)) => {}
-                Poll::Ready(Err(e)) => return Poll::Ready(Some(Err(e))),
+                Poll::Ready(Err(e)) => {
+                    // Report the failure after the packets that arrived before it.
+                    *this.read_error = Some(e);
+                    *this.done = true;
+                    break;
+                }
                 Poll::Pending => break,
             }
         }
 
         if *this.done {
-            return Poll::Ready(None);
+            // The server may send its last words (an exception, or an HTTP
+            // error page) right before it closes or resets the connection;
+            // hand over whatever complete packets arrived before ending the
+            // stream or reporting the read error.
+            if !this.rd.is_empty() {
+                if let Poll::Ready(ret) = this.try_parse_msg() {
+                    return Poll::Ready(ret);
+                }
+            }
+            return Poll::Ready(this.read_error.take().map(Err));
         }
 
         // Try to parse the new data!
@@ -332,7 +359,10 @@ impl PacketStream {
             }
         }
 
-        Ok((h.unwrap(), b))
+        // The stream ends without the transport when the server closed the
+        // connection before answering.
+        let transport = h.ok_or(Error::Connection(ConnectionError::Broken))?;
+        Ok((transport, b))
     }
 
     pub(crate) fn take_transport(&mut self) -> Option<ClickhouseTransport> {

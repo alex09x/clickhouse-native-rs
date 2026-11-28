@@ -68,6 +68,7 @@ jobs:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
           - 127.0.0.1:9000:9000
+          - 127.0.0.1:8123:8123
         options: >-
           --ulimit nofile=262144:262144
           --health-cmd "clickhouse-client -q 'SELECT 1'"
@@ -77,6 +78,10 @@ jobs:
     env:
       # Default server settings: 26.11 answers in ZSTD, the LTS releases in LZ4.
       DATABASE_URL: "tcp://localhost:9000?compression=lz4&ping_timeout=2s&retry_timeout=3s"
+      # The HTTP interface, for the test that connects there by mistake. Only
+      # 26.11 answers the native handshake there (with "400 Bad Request");
+      # 26.3 and 26.8 close the connection without a reply.
+      CLICKHOUSE_HTTP_URL: ${{ matrix.clickhouse == '26.11' && 'tcp://localhost:8123' || '' }}
     steps:
       - uses: actions/checkout@v4
         with:

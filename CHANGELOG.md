@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.0 — 2026-11-28
+
+- Connecting to the server's HTTP port by mistake fails with "the server
+  answered over HTTP ... connect to the server's native port" instead of
+  "Unknown packet 0x48" when the HTTP reply arrives within the connection
+  timeout. ClickHouse 26.11 sends that reply only after its 30-second
+  receive timeout (26.3 and 26.8 close the connection there without any
+  reply), so with the default 500 ms the handshake still times out (and
+  port 8123 logs a warning) (#18).
+- A server that closes the connection without sending Hello, or right after
+  it, gives a connection error instead of a panic or a dead connection.
+  `execute` and `insert` no longer panic when the server closes the
+  connection before answering; they return `ConnectionError::Broken`.
+- Packets that arrive right before the server closes or resets the
+  connection, such as a final exception, are no longer dropped; a read error
+  is reported after them.
+
 ## 1.6.0 — 2026-11-28
 
 - `QueryResult::stream_blocks` on a result without rows returns the block

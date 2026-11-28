@@ -8,7 +8,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! clickhouse-native-rs = "1.6"
+//! clickhouse-native-rs = "1.7"
 //! ```
 //!
 //! ### Supported data types
@@ -330,10 +330,15 @@ impl ClientHandle {
 
         let mut h = None;
         let mut info = None;
-        let mut stream = self.inner.take().unwrap().call(Cmd::Hello(context.clone()));
+        let mut stream = self.get_inner()?.call(Cmd::Hello(context.clone()));
 
         while let Some(packet) = stream.next().await {
             match packet {
+                // A Hello read from a connection the server has already
+                // closed is no connection to work with.
+                Ok(Packet::Hello(inner, _)) if inner.is_closed() => {
+                    return Err(Error::Connection(ConnectionError::Broken))
+                }
                 Ok(Packet::Hello(inner, server_info)) => {
                     info!("[hello] <- {:?}", server_info);
                     h = Some(inner);
@@ -345,9 +350,16 @@ impl ClientHandle {
             }
         }
 
-        self.inner = h;
-        self.context.server_info = info.unwrap();
-        Ok(())
+        // A server that closes the connection without a Hello packet (for
+        // example while it is still starting) leaves nothing to work with.
+        match (h, info) {
+            (Some(inner), Some(server_info)) => {
+                self.inner = Some(inner);
+                self.context.server_info = server_info;
+                Ok(())
+            }
+            _ => Err(Error::Connection(ConnectionError::Broken)),
+        }
     }
 
     pub async fn ping(&mut self) -> Result<()> {
@@ -374,12 +386,14 @@ impl ClientHandle {
                     }
                 }
 
+                // A Pong that arrived with the server closing the connection
+                // does not prove it alive: report it, so the caller reconnects.
                 match h {
-                    None => Err(Error::Connection(ConnectionError::Broken)),
-                    Some(h) => {
+                    Some(h) if !h.is_closed() => {
                         self.inner = Some(h);
                         Ok(())
                     }
+                    _ => Err(Error::Connection(ConnectionError::Broken)),
                 }
             },
             timeout,
@@ -405,7 +419,7 @@ impl ClientHandle {
         Query: From<Q>,
     {
         let transport = self.execute_(sql).await?;
-        self.inner = Some(transport);
+        self.keep_transport(transport);
         Ok(())
     }
 
@@ -444,7 +458,8 @@ impl ClientHandle {
                             }
                         }
 
-                        Ok(h.unwrap())
+                        // No end of stream: the server closed the connection.
+                        h.ok_or(Error::Connection(ConnectionError::Broken))
                     }
                 })
                 .await
@@ -462,7 +477,7 @@ impl ClientHandle {
     {
         let query = Self::make_query(table, block.as_ref())?;
         let transport = self.insert_(query.clone(), block.as_ref()).await?;
-        self.inner = Some(transport);
+        self.keep_transport(transport);
         Ok(())
     }
 
@@ -518,9 +533,17 @@ impl ClientHandle {
         context: Context,
         query: Query,
     ) -> Result<(ClickhouseTransport, Block)> {
+        ensure_open(&transport)?;
         let stream = transport.call(Cmd::SendQuery(query, context));
         let (transport, b) = stream.read_block().await?;
-        let dst_block = b.unwrap();
+        // The server answers an INSERT with a block that describes the table.
+        let dst_block = match b {
+            Some(block) => block,
+            None if transport.is_closed() => {
+                return Err(Error::Connection(ConnectionError::Broken))
+            }
+            None => return Err(Error::Driver(DriverError::UnexpectedPacket)),
+        };
         Ok((transport, dst_block))
     }
 
@@ -529,6 +552,7 @@ impl ClientHandle {
         context: Context,
         block: Block,
     ) -> Result<ClickhouseTransport> {
+        ensure_open(&transport)?;
         let send_cmd = Cmd::Union(
             Box::new(Cmd::SendData(block, context.clone())),
             Box::new(Cmd::SendData(Block::default(), context)),
@@ -614,6 +638,15 @@ impl ClientHandle {
         Ok(())
     }
 
+    /// Keeps the transport for the next command, unless the server has already
+    /// closed the connection: the command it carried is complete, but the
+    /// next one would fail, so let `check_connection` open a new one instead.
+    pub(crate) fn keep_transport(&mut self, transport: ClickhouseTransport) {
+        if !transport.is_closed() {
+            self.inner = Some(transport);
+        }
+    }
+
     pub(crate) fn set_inside(&self, value: bool) {
         if let Some(ref inner) = self.inner {
             inner.set_inside(value);
@@ -627,6 +660,14 @@ impl ClientHandle {
             .take()
             .ok_or(Error::Connection(ConnectionError::Broken))
     }
+}
+
+/// Refuses to send a command on a connection the server has already closed.
+fn ensure_open(transport: &ClickhouseTransport) -> Result<()> {
+    if transport.is_closed() {
+        return Err(Error::Connection(ConnectionError::Broken));
+    }
+    Ok(())
 }
 
 fn column_name_to_string(name: &str) -> Result<String> {

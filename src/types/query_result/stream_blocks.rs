@@ -46,7 +46,7 @@ impl<'a> Drop for BlockStream<'a> {
 
                 if let Some(mut transport) = self.inner.take_transport() {
                     transport.inconsistent = true;
-                    self.client.inner = Some(transport);
+                    self.client.keep_transport(transport);
                 }
             }
             BlockStreamState::Finished => {}
@@ -103,7 +103,7 @@ impl<'a> Stream for BlockStream<'a> {
 
             match packet {
                 Packet::Eof(inner) => {
-                    self.client.inner = Some(inner);
+                    self.client.keep_transport(inner);
                     if !self.client.pool.is_attached() {
                         self.client.pool.attach();
                     }
