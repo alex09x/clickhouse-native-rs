@@ -8,7 +8,7 @@ use crate::{
     types::{
         block::ColumnIdx,
         column::{
-            date::{dates_fit, has_date},
+            date::{has_checked_leaf, leaves_fit},
             datetime64::DEFAULT_TZ,
             decimal::{check_decimal_push, may_hold_decimal},
             tuple::tuple_shape_fits,
@@ -172,7 +172,10 @@ fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Res
         }
     }
     if !may_hold_decimal(value)
-        && !matches!(value, Value::Date32(_) | Value::Time(_) | Value::Time64(..))
+        && !matches!(
+            value,
+            Value::Date32(_) | Value::Time(_) | Value::Time64(..) | Value::Interval(..)
+        )
     {
         return Ok(());
     }
@@ -181,7 +184,8 @@ fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Res
         Err(_) => SqlType::from(value.clone()),
     };
     // A date that does not fit would wrap around in a Date column.
-    if !tuple_shape_fits(&sql_type, value) || (has_date(&sql_type) && !dates_fit(&sql_type, value))
+    if !tuple_shape_fits(&sql_type, value)
+        || (has_checked_leaf(&sql_type) && !leaves_fit(&sql_type, value))
     {
         return Err(Error::FromSql(FromSqlError::InvalidType {
             src: SqlType::from(value.clone()).to_string(),

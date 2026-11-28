@@ -22,6 +22,7 @@ use crate::{
             decimal256::Decimal256ColumnData,
             enums::{Enum16ColumnData, Enum8ColumnData},
             fixed_string::FixedStringColumnData,
+            interval::IntervalColumnData,
             ip::{IpColumnData, Ipv4, Ipv6, Uuid},
             list::List,
             low_cardinality::LowCardinalityColumnData,
@@ -35,7 +36,7 @@ use crate::{
             ArcColumnWrapper, BoxColumnWrapper, ColumnWrapper,
         },
         decimal::NoBits,
-        BFloat16, DateTimeType, Int256, SimpleAggFunc, UInt256,
+        BFloat16, DateTimeType, Int256, IntervalKind, SimpleAggFunc, UInt256,
     },
     SqlType,
 };
@@ -104,6 +105,8 @@ impl dyn ColumnData {
             _ => {
                 if let Some(elements) = parse_tuple_type(type_name) {
                     W::wrap(TupleColumnData::load(reader, elements, size, tz)?)
+                } else if let Some(kind) = IntervalKind::from_type_name(type_name) {
+                    W::wrap(IntervalColumnData::load(reader, kind, size)?)
                 } else if let Some(precision) = parse_time64(type_name) {
                     W::wrap(TimeColumnData::load(reader, Some(precision), size)?)
                 } else if let Some(inner_type) = parse_nullable_type(type_name) {
@@ -176,6 +179,7 @@ impl dyn ColumnData {
             SqlType::Date => W::wrap(DateColumnData::<u16>::with_capacity(capacity, timezone)),
             SqlType::Date32 => W::wrap(DateColumnData::<i32>::with_capacity(capacity, timezone)),
             SqlType::Time => W::wrap(TimeColumnData::with_capacity(None, capacity)),
+            SqlType::Interval(kind) => W::wrap(IntervalColumnData::with_capacity(kind, capacity)),
             SqlType::Time64(precision) => {
                 W::wrap(TimeColumnData::with_capacity(Some(precision), capacity))
             }

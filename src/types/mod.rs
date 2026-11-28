@@ -17,6 +17,7 @@ pub use self::{
     enums::{Enum16, Enum8},
     from_sql::{FromSql, FromSqlResult},
     int256::{Int256, Int256Error, UInt256},
+    interval::{Interval, IntervalKind},
     options::Options,
     options::{SettingType, SettingValue},
     query::Query,
@@ -55,6 +56,7 @@ mod decimal;
 mod decimal256;
 mod enums;
 mod int256;
+mod interval;
 mod options;
 mod tuple_convert;
 
@@ -346,6 +348,8 @@ pub enum SqlType {
     Time,
     /// Ticks with this many fraction digits.
     Time64(u32),
+    /// A count of the unit, `IntervalSecond` and the like.
+    Interval(IntervalKind),
     DateTime(DateTimeType),
     Ipv4,
     Ipv6,
@@ -418,6 +422,7 @@ impl SqlType {
                 | SqlType::Int16
                 | SqlType::Int32
                 | SqlType::Int64
+                | SqlType::Interval(_)
         )
     }
 
@@ -446,6 +451,7 @@ impl SqlType {
             SqlType::Date32 => "Date32".into(),
             SqlType::Time => "Time".into(),
             SqlType::Time64(precision) => format!("Time64({precision})").into(),
+            SqlType::Interval(kind) => format!("Interval{kind}").into(),
             SqlType::DateTime(DateTimeType::DateTime64(precision, tz)) => {
                 format!("DateTime64({precision}, '{tz:?}')").into()
             }

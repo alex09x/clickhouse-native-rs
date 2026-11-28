@@ -18,7 +18,8 @@ use crate::{
         date_converter::days_to_date,
         decimal::Decimal,
         value::{decode_ipv4, decode_ipv6, AppDate, AppDateTime},
-        BFloat16, DateTimeType, Decimal256, Enum16, Enum8, Int256, SqlType, UInt256, Value,
+        BFloat16, DateTimeType, Decimal256, Enum16, Enum8, Int256, IntervalKind, SqlType, UInt256,
+        Value,
     },
 };
 
@@ -53,6 +54,8 @@ pub enum ValueRef<'a> {
     Time(i32),
     /// Ticks and their number of fraction digits.
     Time64(i64, u32),
+    /// A count of the unit.
+    Interval(i64, IntervalKind),
     DateTime(u32, Tz),
     DateTime64(i64, &'a (u32, Tz)),
     Nullable(Either<&'static SqlType, Box<ValueRef<'a>>>),
@@ -96,6 +99,7 @@ impl<'a> Hash for ValueRef<'a> {
             Self::Date32(d) => d.hash(state),
             Self::Time(t) => t.hash(state),
             Self::Time64(t, p) => (t, p).hash(state),
+            Self::Interval(n, kind) => (n, kind).hash(state),
             Self::DateTime(t, _) => t.hash(state),
             // 0.0 and -0.0 are equal, so they hash alike.
             Self::Float32(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
@@ -138,6 +142,7 @@ impl<'a> PartialEq for ValueRef<'a> {
             (ValueRef::Date32(a), ValueRef::Date32(b)) => *a == *b,
             (ValueRef::Time(a), ValueRef::Time(b)) => a == b,
             (ValueRef::Time64(a, pa), ValueRef::Time64(b, pb)) => a == b && pa == pb,
+            (ValueRef::Interval(a, ka), ValueRef::Interval(b, kb)) => a == b && ka == kb,
             (ValueRef::DateTime(a, tz_a), ValueRef::DateTime(b, tz_b)) => {
                 let time_a = tz_a.timestamp_opt(i64::from(*a), 0);
                 let time_b = tz_b.timestamp_opt(i64::from(*b), 0);
@@ -218,6 +223,7 @@ impl<'a> fmt::Display for ValueRef<'a> {
             },
             ValueRef::Time(v) => f.write_str(&format_time(i64::from(*v), 0)),
             ValueRef::Time64(v, precision) => f.write_str(&format_time(*v, *precision)),
+            ValueRef::Interval(n, _) => fmt::Display::fmt(n, f),
             ValueRef::DateTime(u, tz) if f.alternate() => {
                 let time = tz.timestamp_opt(i64::from(*u), 0).unwrap();
                 write!(f, "{}", time.to_rfc2822())
@@ -296,6 +302,7 @@ impl<'a> From<ValueRef<'a>> for SqlType {
             ValueRef::Date32(_) => SqlType::Date32,
             ValueRef::Time(_) => SqlType::Time,
             ValueRef::Time64(_, precision) => SqlType::Time64(precision),
+            ValueRef::Interval(_, kind) => SqlType::Interval(kind),
             ValueRef::DateTime(_, _) => SqlType::DateTime(DateTimeType::DateTime32),
             ValueRef::Nullable(u) => match u {
                 Either::Left(sql_type) => SqlType::Nullable(sql_type),
@@ -377,6 +384,7 @@ impl<'a> From<ValueRef<'a>> for Value {
             ValueRef::Date32(v) => Value::Date32(v),
             ValueRef::Time(v) => Value::Time(v),
             ValueRef::Time64(v, precision) => Value::Time64(v, precision),
+            ValueRef::Interval(n, kind) => Value::Interval(n, kind),
             ValueRef::DateTime(v, tz) => Value::DateTime(v, tz),
             ValueRef::Nullable(u) => match u {
                 Either::Left(sql_type) => Value::Nullable(Either::Left((sql_type.clone()).into())),
@@ -512,6 +520,7 @@ impl<'a> From<&'a Value> for ValueRef<'a> {
             Value::Date32(v) => ValueRef::Date32(*v),
             Value::Time(v) => ValueRef::Time(*v),
             Value::Time64(v, precision) => ValueRef::Time64(*v, *precision),
+            Value::Interval(n, kind) => ValueRef::Interval(*n, *kind),
             Value::DateTime(v, tz) => ValueRef::DateTime(*v, *tz),
             Value::DateTime64(v, params) => ValueRef::DateTime64(*v, params),
             Value::Nullable(u) => match u {

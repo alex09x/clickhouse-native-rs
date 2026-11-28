@@ -112,16 +112,23 @@ impl DateColumnData<i32> {
     }
 }
 
-/// Whether a column of `sql_type` can hold a date or a time.
-pub(crate) fn has_date(sql_type: &SqlType) -> bool {
+/// Whether a column of `sql_type` can hold a date, a time or an interval, the
+/// values [`leaves_fit`] checks.
+pub(crate) fn has_checked_leaf(sql_type: &SqlType) -> bool {
     match sql_type {
-        SqlType::Date | SqlType::Date32 | SqlType::Time | SqlType::Time64(_) => true,
+        SqlType::Date
+        | SqlType::Date32
+        | SqlType::Time
+        | SqlType::Time64(_)
+        | SqlType::Interval(_) => true,
         SqlType::Nullable(inner)
         | SqlType::Array(inner)
         | SqlType::LowCardinality(inner)
-        | SqlType::SimpleAggregateFunction(_, inner) => has_date(inner),
-        SqlType::Map(keys, values) => has_date(keys) || has_date(values),
-        SqlType::Tuple(elements) => elements.iter().any(|(_, element)| has_date(element)),
+        | SqlType::SimpleAggregateFunction(_, inner) => has_checked_leaf(inner),
+        SqlType::Map(keys, values) => has_checked_leaf(keys) || has_checked_leaf(values),
+        SqlType::Tuple(elements) => elements
+            .iter()
+            .any(|(_, element)| has_checked_leaf(element)),
         _ => false,
     }
 }
@@ -129,31 +136,33 @@ pub(crate) fn has_date(sql_type: &SqlType) -> bool {
 /// Whether the dates and times in a `value` pushed into a column of
 /// `sql_type` can be stored there: a Date32 day fits a Date column only within
 /// its range, and a Date32 column only when chrono can hold it; a time fits
-/// a Time or Time64 column when it converts without a loss; also inside `Nullable`,
+/// a Time or Time64 column when it converts without a loss; an interval fits
+/// a column of its unit only; also inside `Nullable`,
 /// `Array`, `Map`, `Tuple`, `LowCardinality` and `SimpleAggregateFunction`.
-pub(crate) fn dates_fit(sql_type: &SqlType, value: &Value) -> bool {
+pub(crate) fn leaves_fit(sql_type: &SqlType, value: &Value) -> bool {
     match (sql_type, value) {
         (SqlType::Date, Value::Date32(days)) => u16::try_from(*days).is_ok(),
         (SqlType::Date32, Value::Date32(days)) => days_to_date(i64::from(*days)).is_some(),
         (SqlType::Time | SqlType::Time64(_), value) => time_fits(sql_type, value),
+        (SqlType::Interval(kind), Value::Interval(_, value_kind)) => kind == value_kind,
         (SqlType::Nullable(_), Value::Nullable(Either::Left(_))) => true,
         (SqlType::Nullable(inner), Value::Nullable(Either::Right(value))) => {
-            dates_fit(inner, value)
+            leaves_fit(inner, value)
         }
         (SqlType::Nullable(inner) | SqlType::LowCardinality(inner), value) => {
-            dates_fit(inner, value)
+            leaves_fit(inner, value)
         }
-        (SqlType::SimpleAggregateFunction(_, inner), value) => dates_fit(inner, value),
+        (SqlType::SimpleAggregateFunction(_, inner), value) => leaves_fit(inner, value),
         (SqlType::Array(inner), Value::Array(_, values)) => {
-            values.iter().all(|value| dates_fit(inner, value))
+            values.iter().all(|value| leaves_fit(inner, value))
         }
         (SqlType::Map(keys, values), Value::Map(_, _, entries)) => entries
             .iter()
-            .all(|(key, value)| dates_fit(keys, key) && dates_fit(values, value)),
+            .all(|(key, value)| leaves_fit(keys, key) && leaves_fit(values, value)),
         (SqlType::Tuple(elements), Value::Tuple(values)) => elements
             .iter()
             .zip(values.iter())
-            .all(|((_, element), value)| dates_fit(element, value)),
+            .all(|((_, element), value)| leaves_fit(element, value)),
         _ => true,
     }
 }

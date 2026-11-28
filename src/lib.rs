@@ -20,6 +20,7 @@
 //!   digits on, values are `types::Decimal256`)
 //! * String, FixedString(N)
 //! * Date, Date32, DateTime, DateTime64, Time, Time64(N)
+//! * IntervalNanosecond … IntervalYear
 //! * IPv4, IPv6, UUID
 //! * Enum8, Enum16
 //! * Nullable(T), Array(T), LowCardinality(T), Map(K, V), Tuple(T1, T2, ...) and named tuples

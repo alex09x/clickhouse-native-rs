@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.7.0 — 2026-11-28
+
+- Interval columns (`IntervalSecond`, `IntervalDay` and the rest, from
+  nanoseconds to years) are read and written, also `Nullable` and in arrays
+  (#40), so results of `INTERVAL` expressions no longer fail.
+  `SqlType::Interval(kind)`, `Value::Interval(count, kind)` and the same in
+  `ValueRef`, and `types::Interval { count, kind }` to read and insert. A column
+  has one unit: `Block::push` refuses an interval of another unit, and a
+  `Vec<Interval>` of different units panics, as a count of months is not a
+  count of seconds; a column of only NULLs takes the table's unit.
+  `LowCardinality` intervals are read and written too. The value prints as
+  the server does, the count alone.
+- A NULL pushed into a nullable column gets the placeholder of that column,
+  not of the NULL's own type, which could be another interval unit.
+
 ## 2.6.0 — 2026-11-28
 
 - `BFloat16` columns are read and written, also `Nullable` and in arrays, and

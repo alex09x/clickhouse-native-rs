@@ -13,7 +13,7 @@ use crate::{
         column::{datetime64::to_datetime, time::ticks_to_duration},
         date_converter::days_to_date,
         value::{decode_ipv4, decode_ipv6},
-        BFloat16, Decimal, Decimal256, Enum16, Enum8, Int256, SqlType, UInt256, ValueRef,
+        BFloat16, Decimal, Decimal256, Enum16, Enum8, Int256, Interval, SqlType, UInt256, ValueRef,
     },
 };
 
@@ -110,6 +110,21 @@ impl<'a> FromSql<'a> for Duration {
                 Err(Error::FromSql(FromSqlError::InvalidType {
                     src: from,
                     dst: "Duration".into(),
+                }))
+            }
+        }
+    }
+}
+
+impl<'a> FromSql<'a> for Interval {
+    fn from_sql(value: ValueRef<'a>) -> FromSqlResult<Self> {
+        match value {
+            ValueRef::Interval(count, kind) => Ok(Interval::new(count, kind)),
+            _ => {
+                let from = SqlType::from(value).to_string();
+                Err(Error::FromSql(FromSqlError::InvalidType {
+                    src: from,
+                    dst: "Interval".into(),
                 }))
             }
         }
@@ -273,6 +288,7 @@ from_sql_vec_impl! {
     Vec<u8>: SqlType::String | SqlType::LowCardinality(SqlType::String | SqlType::FixedString(_)) => |r| r.as_bytes().map(<[u8]>::to_vec),
     NaiveDate: SqlType::Date | SqlType::Date32 | SqlType::LowCardinality(SqlType::Date | SqlType::Date32) => NaiveDate::from_sql,
     Duration: SqlType::Time | SqlType::Time64(_) | SqlType::LowCardinality(SqlType::Time | SqlType::Time64(_)) => Duration::from_sql,
+    Interval: SqlType::Interval(_) | SqlType::LowCardinality(SqlType::Interval(_)) => Interval::from_sql,
     DateTime<Tz>: SqlType::DateTime(_) | SqlType::LowCardinality(SqlType::DateTime(_)) => |r| Ok(r.into()),
     Enum8: SqlType::Enum8(_) => |r| Ok(r.into()),
     Enum16: SqlType::Enum16(_) => |r| Ok(r.into())
