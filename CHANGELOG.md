@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.8.0 — 2026-11-28
+
+- The client speaks protocol revision 54459 (was 54429; #33). The Query
+  packet carries the client info fields of that revision (initial query
+  start time, distributed depth, no trace context, parallel replicas), the
+  interserver secret slot and an empty list of query parameters; the client sends the addendum (quota key) after the server's
+  Hello; each column of a data block carries the custom serialization flag.
+- Log packets (with `send_logs_level`) and ProfileEvents packets, which
+  servers send to clients of this revision while a query runs, are read and
+  dropped instead of failing as unknown packets.
+- Every revision check uses the revision both sides speak (the lower of the
+  client's and the server's), so a server older than the client gets the
+  format it knows. Before, the checks used the server's revision.
+
 ## 2.7.0 — 2026-11-28
 
 - Interval columns (`IntervalSecond`, `IntervalDay` and the rest, from

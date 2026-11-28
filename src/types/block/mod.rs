@@ -117,19 +117,20 @@ impl Block {
         }
     }
 
-    pub(crate) fn load<R>(reader: &mut R, tz: Tz, compress: bool) -> Result<Self>
+    /// Reads a block in the Native format of protocol `revision`.
+    pub(crate) fn load<R>(reader: &mut R, tz: Tz, compress: bool, revision: u64) -> Result<Self>
     where
         R: Read + ReadEx,
     {
         if compress {
             let mut cr = compressed::make(reader);
-            Self::raw_load(&mut cr, tz)
+            Self::raw_load(&mut cr, tz, revision)
         } else {
-            Self::raw_load(reader, tz)
+            Self::raw_load(reader, tz, revision)
         }
     }
 
-    fn raw_load<R>(reader: &mut R, tz: Tz) -> Result<Block<Simple>>
+    fn raw_load<R>(reader: &mut R, tz: Tz, revision: u64) -> Result<Block<Simple>>
     where
         R: ReadEx,
     {
@@ -140,7 +141,7 @@ impl Block {
         let num_rows = reader.read_uvarint()?;
 
         for _ in 0..num_columns {
-            let column = Column::read(reader, num_rows as usize, tz)?;
+            let column = Column::read(reader, num_rows as usize, tz, revision)?;
             block.append_column(column);
         }
 
@@ -290,9 +291,16 @@ impl<K: ColumnType> Block<K> {
         })
     }
 
+    /// Writes the block in the Native format of this client's revision.
     #[cfg(test)]
     pub(crate) fn write(&self, encoder: &mut Encoder, compression: Compression) -> Result<()> {
-        self.write_with(encoder, compression, compression::DEFAULT_ZSTD_LEVEL)
+        let revision = crate::client_info::CLICK_HOUSE_REVISION;
+        self.write_with(
+            encoder,
+            compression,
+            compression::DEFAULT_ZSTD_LEVEL,
+            revision,
+        )
     }
 
     fn write_with(
@@ -300,14 +308,15 @@ impl<K: ColumnType> Block<K> {
         encoder: &mut Encoder,
         compression: Compression,
         zstd_level: i32,
+        revision: u64,
     ) -> Result<()> {
         if !compression.is_enabled() {
-            self.write_raw(encoder);
+            self.write_raw(encoder, revision);
             return Ok(());
         }
 
         let mut raw = Encoder::new();
-        self.write_raw(&mut raw);
+        self.write_raw(&mut raw, revision);
         compression::compress(
             compression,
             zstd_level,
@@ -316,25 +325,27 @@ impl<K: ColumnType> Block<K> {
         )
     }
 
-    fn write_raw(&self, encoder: &mut Encoder) {
+    fn write_raw(&self, encoder: &mut Encoder, revision: u64) {
         self.info.write(encoder);
         encoder.uvarint(self.column_count() as u64);
         encoder.uvarint(self.row_count() as u64);
 
         for column in &self.columns {
-            column.write(encoder);
+            column.write(encoder, revision);
         }
     }
 
+    /// Sends the block in the Native format of protocol `revision`.
     pub(crate) fn send_data(
         &self,
         encoder: &mut Encoder,
         compression: Compression,
         zstd_level: i32,
+        revision: u64,
     ) -> Result<()> {
         encoder.uvarint(protocol::CLIENT_DATA);
         encoder.string(""); // temporary table
-        self.write_with(encoder, compression, zstd_level)
+        self.write_with(encoder, compression, zstd_level, revision)
     }
 
     pub(crate) fn chunks(self, n: usize) -> ChunkIterator<K> {
@@ -432,8 +443,16 @@ mod test {
 
         let block = Block::<Simple>::new().column("s", vec!["abc"]);
 
+        // The bytes of revision 54429, before the custom serialization flag.
         let mut encoder = Encoder::new();
-        block.write(&mut encoder, Compression::Lz4).unwrap();
+        block
+            .write_with(
+                &mut encoder,
+                Compression::Lz4,
+                compression::DEFAULT_ZSTD_LEVEL,
+                54429,
+            )
+            .unwrap();
 
         let actual = encoder.get_buffer();
         assert_eq!(actual, expected);
@@ -450,7 +469,13 @@ mod test {
         ];
 
         let mut cursor = Cursor::new(&source[..]);
-        let actual = Block::load(&mut cursor, Tz::UTC, true).unwrap();
+        let actual = Block::load(
+            &mut cursor,
+            Tz::UTC,
+            true,
+            54429, // the revision of these bytes
+        )
+        .unwrap();
 
         assert_eq!(actual, expected);
     }
@@ -468,7 +493,13 @@ mod test {
             expected.write(&mut encoder, compression).unwrap();
 
             let mut cursor = Cursor::new(encoder.get_buffer_ref());
-            let actual = Block::load(&mut cursor, Tz::UTC, true).unwrap();
+            let actual = Block::load(
+                &mut cursor,
+                Tz::UTC,
+                true,
+                crate::client_info::CLICK_HOUSE_REVISION,
+            )
+            .unwrap();
             assert_eq!(actual, expected, "{compression}");
         }
     }
@@ -477,10 +508,28 @@ mod test {
     fn test_read_empty_block() {
         let source = [1, 0, 2, 255, 255, 255, 255, 0, 0, 0];
         let mut cursor = Cursor::new(&source[..]);
-        match Block::<Simple>::load(&mut cursor, *DEFAULT_TZ, false) {
+        match Block::<Simple>::load(&mut cursor, *DEFAULT_TZ, false, 54429) {
             Ok(block) => assert!(block.is_empty()),
             Err(_) => unreachable!(),
         }
+    }
+
+    #[test]
+    fn test_custom_serialization_is_an_error() {
+        // Block info, one column of one row, a UInt8 flagged as custom.
+        let mut source = vec![1, 0, 2, 255, 255, 255, 255, 0, 1, 1];
+        source.extend([1, b's', 5, b'U', b'I', b'n', b't', b'8', 1, 42]);
+        let revision = crate::client_info::CLICK_HOUSE_REVISION;
+        let err = Block::<Simple>::load(&mut Cursor::new(&source[..]), Tz::UTC, false, revision)
+            .unwrap_err();
+        assert!(err.to_string().contains("custom serialization"), "{err}");
+
+        // Without the flag, the same column reads.
+        source[18] = 0;
+        let block =
+            Block::<Simple>::load(&mut Cursor::new(&source[..]), Tz::UTC, false, revision).unwrap();
+        let value: u8 = block.get(0, "s").unwrap();
+        assert_eq!(value, 42);
     }
 
     #[test]
@@ -573,7 +622,13 @@ mod test {
         block.write(&mut encoder, Compression::None).unwrap();
 
         let mut reader = Cursor::new(encoder.get_buffer_ref());
-        let rblock = Block::load(&mut reader, *DEFAULT_TZ, false).unwrap();
+        let rblock = Block::load(
+            &mut reader,
+            *DEFAULT_TZ,
+            false,
+            crate::client_info::CLICK_HOUSE_REVISION,
+        )
+        .unwrap();
 
         assert_eq!(block, rblock);
     }
