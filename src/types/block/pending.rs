@@ -33,6 +33,14 @@ use crate::{
 /// (`max_compress_block_size`, 1 MiB by default) fit.
 const RETAINED: usize = 4 << 20;
 
+/// The most the block buffer keeps between blocks: blocks of a few hundred
+/// thousand rows fit.
+const RETAINED_BLOCK: usize = 64 << 20;
+
+/// How many blocks in a row may use less than a quarter of the kept block
+/// buffer before it is let go.
+const SMALL_BLOCKS: u8 = 16;
+
 /// The packet being read, if one is.
 #[derive(Default)]
 pub(crate) struct PendingBlock {
@@ -42,9 +50,11 @@ pub(crate) struct PendingBlock {
     /// Where the block starts in the packet: after its type and table name.
     body: usize,
     /// With compression: the end in the packet of the frames decompressed
-    /// so far, and what they hold.
+    /// so far, and what they hold (its capacity kept between blocks).
     raw_end: usize,
     decoded: Vec<u8>,
+    /// How many blocks in a row have used less than a quarter of `decoded`.
+    small: u8,
     frame: Vec<u8>,
     scratch: Vec<u8>,
     walk: BlockWalk,
@@ -80,7 +90,8 @@ impl PendingBlock {
                 active: true,
                 body,
                 raw_end: body,
-                decoded: Vec::new(),
+                decoded: std::mem::take(&mut self.decoded),
+                small: self.small,
                 frame: std::mem::take(&mut self.frame),
                 scratch: std::mem::take(&mut self.scratch),
                 walk: BlockWalk::default(),
@@ -97,7 +108,8 @@ impl PendingBlock {
             Err(e) if e.is_would_block() => Err(e),
             done => {
                 self.active = false;
-                self.decoded = Vec::new();
+                // After an error the connection is closed: nothing is kept.
+                self.finish_block(done.is_ok());
                 // The frame buffers serve the next blocks, unless one large
                 // frame would keep them large on an idle connection.
                 if self.frame.capacity() > RETAINED {
@@ -108,6 +120,38 @@ impl PendingBlock {
                 }
                 done
             }
+        }
+    }
+
+    /// The decompressed block when it is whole: kept for the next blocks,
+    /// cleared, unless it is larger than `RETAINED_BLOCK`, or the blocks
+    /// have long used much less of it. A buffer made anew for each block
+    /// would grow from nothing, a copy and fresh pages at every doubling:
+    /// more than the decompression itself costs.
+    fn finish_block(&mut self, kept: bool) {
+        let used = self.decoded.len();
+        self.decoded.clear();
+        let capacity = self.decoded.capacity();
+        if !kept || capacity > RETAINED_BLOCK {
+            self.decoded = Vec::new();
+            self.small = 0;
+        } else if used < capacity / 4 {
+            self.small += 1;
+            if self.small >= SMALL_BLOCKS {
+                self.decoded = Vec::new();
+                self.small = 0;
+            }
+        } else {
+            self.small = 0;
+        }
+    }
+
+    /// Lets the buffers larger than the frame buffers keep go, between
+    /// packets: for a connection that waits in the pool.
+    pub(crate) fn release(&mut self) {
+        if !self.active && self.decoded.capacity() > RETAINED {
+            self.decoded = Vec::new();
+            self.small = 0;
         }
     }
 
@@ -297,6 +341,58 @@ mod test {
                 "{compression}: {err}"
             );
         }
+    }
+
+    #[test]
+    fn test_the_block_buffer_serves_the_next_block() {
+        // A large block, then a smaller one of other columns read in parts on
+        // the same reader: the buffer is the one the first block grew.
+        let first = Block::<Simple>::new().column("n", (0..600_000_u64).collect::<Vec<_>>());
+        let second = Block::<Simple>::new().column(
+            "s",
+            (0..50_000).map(|i| format!("s{i}")).collect::<Vec<_>>(),
+        );
+        let mut pending = PendingBlock::default();
+        let bytes = packet(&first, Compression::Lz4, 54492);
+        let (read, _) = pending.parse(&bytes, Tz::UTC, true, 54492).unwrap();
+        assert_eq!(read, first);
+        let capacity = pending.decoded.capacity();
+        let buffer = pending.decoded.as_ptr();
+        assert!(capacity >= 4_800_000, "{capacity}");
+
+        let bytes = packet(&second, Compression::Lz4, 54492);
+        let end = bytes.len() - 1;
+        let half = bytes.len() / 2;
+        assert!(pending.parse(&bytes[..half], Tz::UTC, true, 54492).is_err());
+        let (read, len) = pending.parse(&bytes, Tz::UTC, true, 54492).unwrap();
+        assert_eq!((read, len), (second, end));
+        assert_eq!(pending.decoded.capacity(), capacity);
+        assert_eq!(pending.decoded.as_ptr(), buffer);
+
+        // Back in the pool, the connection keeps a small buffer only.
+        pending.release();
+        assert_eq!(pending.decoded.capacity(), 0);
+    }
+
+    #[test]
+    fn test_the_block_buffer_is_kept_within_bounds() {
+        let mut pending = PendingBlock::default();
+        pending.decoded.resize(1 << 20, 0);
+        pending.finish_block(true);
+        assert!(pending.decoded.is_empty() && pending.decoded.capacity() >= 1 << 20);
+        // Blocks that use little of it, many in a row, let it go.
+        for block in 1..=SMALL_BLOCKS {
+            pending.decoded.resize(16, 0);
+            pending.finish_block(true);
+            assert_eq!(pending.decoded.capacity() == 0, block == SMALL_BLOCKS);
+        }
+        // So does one too large, and any after an error.
+        pending.decoded = Vec::with_capacity(RETAINED_BLOCK + 1);
+        pending.finish_block(true);
+        assert_eq!(pending.decoded.capacity(), 0);
+        pending.decoded.resize(16, 0);
+        pending.finish_block(false);
+        assert_eq!(pending.decoded.capacity(), 0);
     }
 
     #[test]

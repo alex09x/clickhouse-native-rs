@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.24.0 — 2026-11-28
+
+- A compressed SELECT reply keeps its block buffer from one block to the
+  next (#41). The frames of a block were decompressed into a buffer made
+  anew for each block, which grew from nothing to the block's size: a copy
+  and fresh pages at every doubling, 63 of the 110 MiB a 500,000-row
+  SELECT allocated, and more time than the decompression itself (15 of
+  20 ms). The buffer is now cleared and kept, up to 64 MiB, and let go
+  after 16 blocks in a row that use less than a quarter of it, or after an
+  error. A connection that goes back to the pool keeps neither it nor its
+  input buffer when they are larger than 4 MiB. benches/trades.rs on 26.11 with LZ4: 49-54 ms, 31-39 ms of client
+  CPU and 110.5 MiB before; 39-40 ms, 21-24 ms and 47.5 MiB after. Against
+  the other clients (README, Performance): 35-38 ms and 48 MiB, where
+  clickhouse-arrow takes 34-35 ms and 71 MiB.
+
 ## 2.23.0 — 2026-11-28
 
 - The values past the limits of Dynamic and JSON columns are read (#71).

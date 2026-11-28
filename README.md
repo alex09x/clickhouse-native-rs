@@ -188,17 +188,17 @@ converts into one. `execute` takes such a query too.
 ## Performance
 
 The same table read and written by four Rust clients:
-- clickhouse-native-rs 2.18.0, klickhouse 0.16.0 and clickhouse-arrow 0.2.1 over the native protocol;
+- clickhouse-native-rs 2.24.0, klickhouse 0.16.0 and clickhouse-arrow 0.2.1 over the native protocol;
 - clickhouse 0.15.3 over HTTP.
 
 The table has 500,000 rows of eight columns: Int32, String (500 distinct symbols), Date, Int32, Int32, Int64, Int64, Int32.
 
 | client | INSERT | SELECT |
 |---|---|---|
-| clickhouse-native-rs | 39-40 ms, 90 MiB | 49 ms, 111 MiB |
-| klickhouse | 403-405 ms, 950 MiB | 179-235 ms, 845 MiB |
-| clickhouse-arrow | 36-43 ms, 66 MiB | 36-37 ms, 71 MiB |
-| clickhouse (HTTP) | 46-47 ms, 25 MiB | 158-159 ms, 79 MiB |
+| clickhouse-native-rs | 39-42 ms, 90 MiB | 35-38 ms, 48 MiB |
+| klickhouse | 408-409 ms, 950 MiB | 181-192 ms, 845 MiB |
+| clickhouse-arrow | 34-39 ms, 66 MiB | 34-35 ms, 71 MiB |
+| clickhouse (HTTP) | 47-51 ms, 25 MiB | 157-158 ms, 77-78 MiB |
 
 How it was measured:
 - Each cell is the wall time and the bytes the client allocated, for the median of ten runs; a range covers two benchmark runs.
