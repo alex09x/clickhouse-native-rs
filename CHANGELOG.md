@@ -1,5 +1,25 @@
 # Changelog
 
+## 2.0.0 — 2026-11-28
+
+Breaking:
+
+- `Value`, `ValueRef` and `SqlType` are `#[non_exhaustive]`: a `match` on
+  them needs a `_ =>` arm. New column types now come in minor versions
+  without breaking such code again.
+- They have the new variants `Int256`/`UInt256`; `ValueRef` borrows these
+  values (`ValueRef::Int256(&Int256)`), so it stays 32 bytes large.
+
+Added:
+
+- `Int256` and `UInt256` columns, plain, `Nullable` and in arrays, and
+  through `iter::<Int256>()` (#24). The types `types::Int256` and
+  `types::UInt256` keep the 32 little-endian bytes ClickHouse uses; they
+  convert from every primitive integer, to `i128`/`u128` when the value fits
+  (`Int256Error::OutOfRange` otherwise), to and from decimal text, and to and
+  from bytes (`to_le_bytes`, `from_le_bytes`) for arithmetic in a big
+  integer crate. They are ordered and hashable.
+
 ## 1.9.0 — 2026-11-28
 
 - `Decimal128(S)` and `Decimal(P, S)` with a precision from 19 to 38 are read

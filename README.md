@@ -14,7 +14,7 @@ that moving over is a rename.
 
 ```toml
 [dependencies]
-clickhouse-native-rs = "1.9"
+clickhouse-native-rs = "2"
 ```
 
 The library is imported as `clickhouse_native_rs`:
@@ -29,7 +29,7 @@ Change the dependency and the paths; nothing else is required.
 
 ```toml
 [dependencies]
-clickhouse-native-rs = "1.9"
+clickhouse-native-rs = "2"
 ```
 
 ```rust
@@ -42,7 +42,7 @@ use clickhouse_native_rs::{Block, Pool};
 ## Supported data types
 
 * Bool
-* UInt8, UInt16, UInt32, UInt64, UInt128, Int8, Int16, Int32, Int64, Int128
+* UInt8, UInt16, UInt32, UInt64, UInt128, UInt256, Int8, Int16, Int32, Int64, Int128, Int256
 * Float32, Float64
 * Decimal(P, S) with P up to 38 (Decimal32, Decimal64, Decimal128)
 * String, FixedString(N)

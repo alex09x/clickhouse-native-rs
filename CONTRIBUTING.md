@@ -10,16 +10,18 @@ Bug reports and pull requests are welcome.
 3. Add tests for the change. Integration tests talk to a real server and live
    in `tests/`.
 4. In the same pull request:
-   - raise the minor version in `Cargo.toml` (1.3.0 becomes 1.4.0); a fix for
+   - raise the minor version in `Cargo.toml` (2.0.0 becomes 2.1.0); a fix for
      a bug in the latest release may raise the patch version instead;
    - add an entry at the top of `CHANGELOG.md`;
    - update the install snippet in `README.md` and `src/lib.rs` when the
-     minor version changes.
+     major version changes.
 5. Open the pull request against `main` with what changed, why, and how it was
    checked, and link the issue (`Closes #N`).
 
 A change that breaks the public API needs a new major version and is
-discussed in its issue first.
+discussed in its issue first. A new column type is not such a change:
+`Value`, `ValueRef` and `SqlType` are `#[non_exhaustive]`, so new variants
+come in minor versions.
 
 ## Building and testing
 
