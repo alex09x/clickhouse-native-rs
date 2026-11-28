@@ -1,0 +1,25 @@
+[package]
+name = "clickhouse-client-comparison"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Insert and select speed and allocations of Rust ClickHouse clients on the same tables"
+license = "MIT"
+
+# Not part of the library's build: the other clients are dependencies here
+# only, at the versions the README reports.
+[workspace]
+
+[dependencies]
+clickhouse-native-rs = { path = "../.." }
+klickhouse = "=0.16.0"
+clickhouse-arrow = "=0.2.1"
+clickhouse = { version = "=0.15.3", features = ["lz4"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+futures-util = "0.3"
+chrono = "0.4"
+arrow = "57"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

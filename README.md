@@ -175,6 +175,41 @@ Numbers, strings, dates and times, UUIDs, IP addresses, decimals, enums,
 `Option` (NULL), arrays, maps and tuples can be bound, as `Value`s or what
 converts into one. `execute` takes such a query too.
 
+## Performance
+
+The same table read and written by four Rust clients:
+- clickhouse-native-rs 2.18.0, klickhouse 0.16.0 and clickhouse-arrow 0.2.1 over the native protocol;
+- clickhouse 0.15.3 over HTTP.
+
+The table has 500,000 rows of eight columns: Int32, String (500 distinct symbols), Date, Int32, Int32, Int64, Int64, Int32.
+
+| client | INSERT | SELECT |
+|---|---|---|
+| clickhouse-native-rs | 39-40 ms, 90 MiB | 49 ms, 111 MiB |
+| klickhouse | 403-405 ms, 950 MiB | 179-235 ms, 845 MiB |
+| clickhouse-arrow | 36-43 ms, 66 MiB | 36-37 ms, 71 MiB |
+| clickhouse (HTTP) | 46-47 ms, 25 MiB | 158-159 ms, 79 MiB |
+
+How it was measured:
+- Each cell is the wall time and the bytes the client allocated, for the median of ten runs; a range covers two benchmark runs.
+- Every client inserts into a `Null` table from data it already holds in its own form: columns, row structs or an Arrow batch.
+- Every client reads all rows of a `Memory` table into its own form: a block, row structs or Arrow batches.
+- All four compress with LZ4, the server too, and insert synchronously (`async_insert = 0`).
+- Server: ClickHouse 26.11.4 on an AMD Ryzen 9 7950X. Client: an AMD Ryzen 9 7950X3D on the same LAN.
+
+The harness is [benches/compare](benches/compare). It is not part of the library's build, and its `Cargo.lock` holds the dependency graph measured:
+
+```sh
+cd benches/compare
+NATIVE=host:9000 HTTP=http://host:8123 mitts run --release --locked
+```
+
+[benches/trades.rs](benches/trades.rs) measures this client alone, also without compression:
+
+```sh
+DATABASE_URL="tcp://host:9000?compression=lz4" mitts bench --bench trades
+```
+
 ## Running the tests
 
 The integration tests need a ClickHouse server. Start one with

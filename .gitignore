@@ -4,3 +4,5 @@ Cargo.lock
 *.iml
 .DS_Store
 **/*.rs.bk
+# The comparison harness measures a fixed dependency graph.
+!benches/compare/Cargo.lock
