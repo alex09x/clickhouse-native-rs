@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.9.0 — 2026-11-28
+
+- Query parameters (#34): `Query::param(name, value)` binds the value of a
+  `{name:Type}` placeholder, for `query` and `execute`. The value goes in the
+  Query packet as the text the server parses for `Type` (the escaped text of
+  TabSeparated; arrays, maps and tuples with quoted elements), never spliced
+  into the SQL. Numbers, strings, dates and times (instants as seconds since
+  the epoch), UUIDs, IP addresses, decimals, enums, NULL, arrays, maps and
+  tuples are written. A server of protocol revision below 54459 gets no
+  query with parameters: the client returns an error instead.
+- `Query`'s `Debug` shows the names of its parameters, not their values, and
+  the transport's trace log shows how many bytes it writes instead of the
+  bytes, which held the password of the Hello.
+- A command that cannot be encoded (a parameter without a name, for instance)
+  ends its stream after the error instead of leaving a later poll waiting for
+  a reply to a command that was never sent.
+
 ## 2.8.0 — 2026-11-28
 
 - The client speaks protocol revision 54459 (was 54429; #33). The Query

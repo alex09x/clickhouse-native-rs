@@ -157,6 +157,24 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 ```
 
+### Query parameters
+
+Values for `{name:Type}` placeholders go with the query, never spliced into
+its text; the server parses each one as `Type`:
+
+```rust
+use clickhouse_native_rs::types::Query;
+
+let query = Query::new("SELECT amount FROM payment WHERE customer_id = {id:UInt32} AND account_name = {name:String}")
+    .param("id", 5_u32)
+    .param("name", "it's");
+let block = client.query(query).fetch_all().await?;
+```
+
+Numbers, strings, dates and times, UUIDs, IP addresses, decimals, enums,
+`Option` (NULL), arrays, maps and tuples can be bound, as `Value`s or what
+converts into one. `execute` takes such a query too.
+
 ## Running the tests
 
 The integration tests need a ClickHouse server. Start one with
