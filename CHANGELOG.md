@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.12.0 — 2026-11-28
+
+- The client speaks protocol revision 54480 (was 54470; #36).
+  - The Hello reply's parallel replicas version (54471, right after the
+    revision), server settings (54474), query plan version (54477) and
+    cluster function version (54479) are read; the addendum says this
+    client takes no part in the parallel replicas protocol.
+  - The Query packet carries no externally granted roles (54472), the query
+    and line numbers of a script (54475) and no JWT (54476).
+  - Every block's `BlockInfo` has the out-of-order buckets of an aggregation
+    (54480), which are read past.
+  - Dynamic and JSON v2 (54473) wait for those types; BLOB columns (54478)
+    go only to secondary queries from another server.
+
 ## 2.11.0 — 2026-11-28
 
 - The client speaks protocol revision 54470 (was 54459; #35).

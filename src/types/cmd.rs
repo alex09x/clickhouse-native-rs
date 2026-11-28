@@ -129,6 +129,15 @@ fn encode_query(query: &Query, context: &Context) -> Result<Vec<u8>> {
         encoder.uvarint(0); // number of the current replica
     }
 
+    if revision >= protocol::DBMS_MIN_REVISION_WITH_QUERY_AND_LINE_NUMBERS {
+        encoder.uvarint(0); // number of the query in a script
+        encoder.uvarint(0); // its line
+    }
+
+    if revision >= protocol::DBMS_MIN_REVISON_WITH_JWT_IN_INTERSERVER {
+        encoder.write(0_u8); // no JWT
+    }
+
     let options = context.options.get()?;
 
     let settings_format =
@@ -139,6 +148,10 @@ fn encode_query(query: &Query, context: &Context) -> Result<Vec<u8>> {
         };
 
     serialize_settings(&mut encoder, &options, settings_format);
+
+    if revision >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_INTERSERVER_EXTERNALLY_GRANTED_ROLES {
+        encoder.string(""); // no roles granted by another server
+    }
 
     if revision >= protocol::DBMS_MIN_REVISION_WITH_INTERSERVER_SECRET {
         encoder.string(""); // no cluster secret: not a query between servers
@@ -205,6 +218,10 @@ fn encode_addendum(revision: u64) -> Vec<u8> {
     if revision >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_CHUNKED_PACKETS {
         encoder.string("notchunked");
         encoder.string("notchunked");
+    }
+    // This client takes no part in the parallel replicas protocol.
+    if revision >= protocol::DBMS_MIN_REVISION_WITH_VERSIONED_PARALLEL_REPLICAS_PROTOCOL {
+        encoder.uvarint(0);
     }
     encoder.get_buffer()
 }

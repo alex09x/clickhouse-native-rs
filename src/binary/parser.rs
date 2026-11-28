@@ -123,6 +123,11 @@ impl<'i, T: Read> Parser<'i, T> {
         // The server writes the fields of the revision the client announced.
         let fields = client_info::negotiated(revision);
 
+        // The version of the parallel replicas protocol, not used by clients.
+        if fields >= protocol::DBMS_MIN_REVISION_WITH_VERSIONED_PARALLEL_REPLICAS_PROTOCOL {
+            self.reader.read_uvarint()?;
+        }
+
         let timezone = if fields >= protocol::DBMS_MIN_REVISION_WITH_SERVER_TIMEZONE {
             match self.reader.read_string()?.parse() {
                 Ok(tz) => tz,
@@ -165,6 +170,24 @@ impl<'i, T: Read> Parser<'i, T> {
         // The nonce of the interserver secret, not used by clients.
         if fields >= protocol::DBMS_MIN_REVISION_WITH_INTERSERVER_SECRET_V2 {
             let _nonce: u64 = self.reader.read_scalar()?;
+        }
+
+        // Settings of the user's profile for clients that apply them, as
+        // (name, flags, value) until an empty name; not applied here.
+        if fields >= protocol::DBMS_MIN_REVISION_WITH_SERVER_SETTINGS {
+            while !self.reader.read_string()?.is_empty() {
+                self.reader.read_uvarint()?;
+                self.reader.skip_string()?;
+            }
+        }
+
+        // Versions of the query plan serialization and of the cluster
+        // functions protocol, for servers reading from each other.
+        if fields >= protocol::DBMS_MIN_REVISION_WITH_QUERY_PLAN_SERIALIZATION {
+            self.reader.read_uvarint()?;
+        }
+        if fields >= protocol::DBMS_MIN_REVISION_WITH_VERSIONED_CLUSTER_FUNCTION_PROTOCOL {
+            self.reader.read_uvarint()?;
         }
 
         let server_info = ServerInfo {
@@ -358,7 +381,8 @@ mod test {
     fn test_hello_fields_follow_the_announced_revision() {
         // A newer server writes the fields of the revision the client
         // announced: name, version, revision, time zone, display name, patch,
-        // chunked framing, password rules, nonce.
+        // chunked framing, password rules, nonce, settings and versions for
+        // servers.
         use crate::binary::Encoder;
 
         let mut encoder = Encoder::new();
@@ -367,6 +391,7 @@ mod test {
         encoder.uvarint(26);
         encoder.uvarint(11);
         encoder.uvarint(54498);
+        encoder.uvarint(4); // parallel replicas protocol
         encoder.string("Europe/Berlin");
         encoder.string("ram9");
         encoder.uvarint(3);
@@ -376,6 +401,13 @@ mod test {
         encoder.string("^.{12,}$");
         encoder.string("at least 12 characters");
         encoder.write(0x0123_4567_89ab_cdef_u64);
+        // A server setting, then the end of them.
+        encoder.string("max_threads");
+        encoder.uvarint(0);
+        encoder.string("8");
+        encoder.string("");
+        encoder.uvarint(21); // query plan serialization
+        encoder.uvarint(3); // cluster function protocol
         encoder.uvarint(protocol::SERVER_PONG);
         let bytes = encoder.get_buffer();
         let mut cursor = Cursor::new(&bytes[..]);
