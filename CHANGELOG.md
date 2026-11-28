@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.16.0 — 2026-11-28
+
+- The client speaks protocol revision 54491 (was 54483; part of #54).
+  - The server answers an insert's data with progress (54484), which the
+    insert now reads past; at this revision every insert would have failed
+    with "unexpected packet" without it.
+  - The client info carries no client agent (54485), the flag of a query the
+    server runs for itself (54486, false) and no current roles (54488).
+  - The interserver secret of TablesStatus (54487), the HTTP handler (54490)
+    and the state of `quantileDeterministic` (54491) change nothing this
+    client sends or reads.
+
 ## 2.15.0 — 2026-11-28
 
 - The client speaks protocol revision 54483 (was 54481; part of #54).

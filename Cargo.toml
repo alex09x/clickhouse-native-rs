@@ -1,6 +1,6 @@
 [package]
 name = "clickhouse-native-rs"
-version = "2.15.0"
+version = "2.16.0"
 authors = [
     "Mikhail Sukharev <suharev7@gmail.com>",
     "Alexander Panasenko <alex@prod.codes>",
