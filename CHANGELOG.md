@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.20.0 — 2026-11-28
+
+- An insert of more than 1,048,576 rows with an Array or Map column sent the
+  rows after the first chunk wrong (#64). An insert goes in chunks of that
+  many rows, and an Array or Map column saved a range of rows with offsets
+  counted from the first row of the block and with every element before the
+  range too. A range is now saved as a block of its rows: offsets counted
+  from its first row, and its elements (keys and values) only. A Variant
+  with an Array alternative needs this as well.
+
 ## 2.19.0 — 2026-11-28
 
 - `Variant(T1, T2, ...)` columns (#37), `SqlType::Variant`:

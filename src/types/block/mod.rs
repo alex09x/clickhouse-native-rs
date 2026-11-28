@@ -671,6 +671,44 @@ mod test {
     }
 
     #[test]
+    fn test_chunks_of_arrays_and_maps_are_written_as_their_rows() {
+        // An insert writes a large block chunk by chunk; each chunk is a
+        // block of its rows, arrays and maps too, at both string layouts.
+        let rows = 7_u8;
+        let arrays: Vec<Vec<u8>> = (0..rows).map(|i| (0..i % 3).collect()).collect();
+        let strings: Vec<Vec<String>> = (0..rows)
+            .map(|i| (0..i % 4).map(|j| format!("{i}.{j}")).collect())
+            .collect();
+        let maps: Vec<HashMap<String, u8>> = (0..rows)
+            .map(|i| (0..i % 2 + 1).map(|k| (format!("k{k}"), i)).collect())
+            .collect();
+        let block = Block::<Simple>::new()
+            .column("a", arrays.clone())
+            .column("s", strings.clone())
+            .column("m", maps.clone());
+        for revision in [54491, 54492] {
+            let mut start = 0_usize;
+            for chunk in block.clone().chunks(3) {
+                let end = start + chunk.row_count();
+                let mut encoder = Encoder::new();
+                chunk
+                    .write_with(&mut encoder, Compression::None, 0, revision)
+                    .unwrap();
+                let bytes = encoder.get_buffer();
+                let read =
+                    Block::load(&mut Cursor::new(&bytes[..]), Tz::UTC, false, revision).unwrap();
+                let expected = Block::<Simple>::new()
+                    .column("a", arrays[start..end].to_vec())
+                    .column("s", strings[start..end].to_vec())
+                    .column("m", maps[start..end].to_vec());
+                assert_eq!(read, expected, "{revision}: rows {start}..{end}");
+                start = end;
+            }
+            assert_eq!(start, usize::from(rows));
+        }
+    }
+
+    #[test]
     fn test_chunks() {
         let first = Block::new().column("A", vec![1, 2]);
         let second = Block::new().column("A", vec![3, 4]);
