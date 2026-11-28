@@ -2,7 +2,7 @@ use std::io;
 
 use crate::{
     errors::{DriverError, Error, Result},
-    types::{column::StringPool, StatBuffer, Unmarshal},
+    types::{StatBuffer, Unmarshal},
 };
 
 pub(crate) trait ReadEx {
@@ -13,7 +13,9 @@ pub(crate) trait ReadEx {
     fn read_string(&mut self) -> Result<String>;
     fn skip_string(&mut self) -> Result<()>;
     fn read_uvarint(&mut self) -> Result<u64>;
-    fn read_str_into_buffer(&mut self, pool: &mut StringPool) -> Result<()>;
+    /// Appends a string, read after its length, to `buffer`. On an error the
+    /// buffer may hold part of it.
+    fn read_str_onto(&mut self, buffer: &mut Vec<u8>) -> Result<()>;
 
     /// Whether String columns come as the end offsets of their rows, then
     /// all their bytes (`WITH_SIZE_STREAM`, revision 54492), instead of each
@@ -68,8 +70,8 @@ impl<R: ReadEx + ?Sized> ReadEx for ColumnReader<'_, R> {
         self.inner.read_uvarint()
     }
 
-    fn read_str_into_buffer(&mut self, pool: &mut StringPool) -> Result<()> {
-        self.inner.read_str_into_buffer(pool)
+    fn read_str_onto(&mut self, buffer: &mut Vec<u8>) -> Result<()> {
+        self.inner.read_str_onto(buffer)
     }
 
     fn string_size_stream(&self) -> bool {
@@ -158,15 +160,21 @@ where
         }
     }
 
-    fn read_str_into_buffer(&mut self, pool: &mut StringPool) -> Result<()> {
-        let str_len = read_len(self)?;
-        if str_len <= MAX_EAGER_LEN {
-            let buffer = pool.allocate(str_len);
-            return self.read_bytes(buffer);
+    fn read_str_onto(&mut self, buffer: &mut Vec<u8>) -> Result<()> {
+        let mut left = read_len(self)?;
+        // The buffer holds the strings before this one too.
+        if left > isize::MAX as usize - buffer.len() {
+            return Err(Error::Driver(DriverError::Overflow));
         }
-        // A long string goes into the pool once its bytes are all there.
-        let bytes = read_vec(self, str_len)?;
-        pool.allocate(str_len).copy_from_slice(&bytes);
+        // Grown in parts as the bytes arrive, so that a corrupt length
+        // cannot allocate memory that the data never fills.
+        while left > 0 {
+            let part = left.min(MAX_EAGER_LEN);
+            let start = buffer.len();
+            buffer.resize(start + part, 0);
+            self.read_bytes(&mut buffer[start..])?;
+            left -= part;
+        }
         Ok(())
     }
 }
@@ -252,12 +260,13 @@ mod test {
             .skip_string()
             .unwrap_err()
             .is_would_block());
-        let mut pool = StringPool::with_capacity(1);
-        let err = Cursor::new(&bytes)
-            .read_str_into_buffer(&mut pool)
-            .unwrap_err();
+        let mut buffer = Vec::new();
+        let err = Cursor::new(&bytes).read_str_onto(&mut buffer).unwrap_err();
         assert!(err.is_would_block());
-        assert_eq!(pool.len(), 0, "nothing is added before the bytes are there");
+        assert!(
+            buffer.len() <= MAX_EAGER_LEN,
+            "no more is allocated than a part ahead of the bytes"
+        );
 
         // Long strings that are there are read whole.
         let long = vec![b'x'; MAX_EAGER_LEN * 2 + 3];
@@ -270,13 +279,18 @@ mod test {
             0,
             "all of it is skipped"
         );
-        let mut pool = StringPool::with_capacity(1);
-        Cursor::new(&bytes).read_str_into_buffer(&mut pool).unwrap();
-        assert_eq!(pool.get(0), &long[..]);
+        let mut buffer = b"before".to_vec();
+        Cursor::new(&bytes).read_str_onto(&mut buffer).unwrap();
+        assert_eq!(&buffer[..6], b"before");
+        assert_eq!(&buffer[6..], &long[..]);
 
         // A length no buffer can hold is an error, not a wait.
         let bytes = declared(u64::MAX, b"");
         let err = Cursor::new(&bytes).read_string().unwrap_err();
+        assert!(matches!(err, Error::Driver(DriverError::Overflow)), "{err}");
+        let err = Cursor::new(&bytes)
+            .read_str_onto(&mut Vec::new())
+            .unwrap_err();
         assert!(matches!(err, Error::Driver(DriverError::Overflow)), "{err}");
     }
 }

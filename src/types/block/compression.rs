@@ -191,6 +191,56 @@ where
 
     let mut header = [0_u8; HEADER_SIZE];
     reader.read_bytes(&mut header)?;
+    let (method, size, original) = check_header(&header)?;
+
+    // Grow the buffer as the bytes arrive rather than trusting the declared
+    // size up front: a short read is retried from the start of the packet.
+    scratch.clear();
+    scratch.extend_from_slice(&header);
+    while scratch.len() < size {
+        let filled = scratch.len();
+        let step = (size - filled).min(READ_STEP);
+        scratch.resize(filled + step, 0);
+        reader.read_bytes(&mut scratch[filled..])?;
+    }
+
+    if city_hash_128(&scratch[..]) != expected {
+        return Err("data was corrupted".into());
+    }
+
+    let payload = &scratch[HEADER_SIZE..];
+    out.clear();
+    let produced = match method {
+        METHOD_LZ4 => lz4_decompress(payload, original, out)?,
+        METHOD_ZSTD => zstd_decompress(payload, original, out)?,
+        _ => {
+            out.extend_from_slice(payload);
+            payload.len()
+        }
+    };
+
+    if produced != original {
+        return Err(Error::from(format!(
+            "frame decompressed to {produced} bytes, its header says {original}"
+        )));
+    }
+    Ok(())
+}
+
+/// The checksum and header that start a frame.
+pub(crate) const FRAME_HEAD_SIZE: usize = CHECKSUM_SIZE + HEADER_SIZE;
+
+/// The length of the frame that `head` starts, checksum and header
+/// included, once its header passes the checks `decompress_frame` makes.
+pub(crate) fn frame_len(head: &[u8; FRAME_HEAD_SIZE]) -> Result<usize> {
+    let header: &[u8; HEADER_SIZE] = head[CHECKSUM_SIZE..].try_into().unwrap();
+    let (_, size, _) = check_header(header)?;
+    Ok(CHECKSUM_SIZE + size)
+}
+
+/// The method, the compressed size (header included) and the decompressed
+/// size of a frame, checked against the limits and the methods known.
+fn check_header(header: &[u8; HEADER_SIZE]) -> Result<(u8, usize, usize)> {
     let method = header[0];
     let size = LittleEndian::read_u32(&header[1..5]) as usize;
     let original = LittleEndian::read_u32(&header[5..9]) as usize;
@@ -225,39 +275,7 @@ where
             )))
         }
     }
-
-    // Grow the buffer as the bytes arrive rather than trusting the declared
-    // size up front: a short read is retried from the start of the packet.
-    scratch.clear();
-    scratch.extend_from_slice(&header);
-    while scratch.len() < size {
-        let filled = scratch.len();
-        let step = (size - filled).min(READ_STEP);
-        scratch.resize(filled + step, 0);
-        reader.read_bytes(&mut scratch[filled..])?;
-    }
-
-    if city_hash_128(&scratch[..]) != expected {
-        return Err("data was corrupted".into());
-    }
-
-    let payload = &scratch[HEADER_SIZE..];
-    out.clear();
-    let produced = match method {
-        METHOD_LZ4 => lz4_decompress(payload, original, out)?,
-        METHOD_ZSTD => zstd_decompress(payload, original, out)?,
-        _ => {
-            out.extend_from_slice(payload);
-            payload.len()
-        }
-    };
-
-    if produced != original {
-        return Err(Error::from(format!(
-            "frame decompressed to {produced} bytes, its header says {original}"
-        )));
-    }
-    Ok(())
+    Ok((method, size, original))
 }
 
 fn lz4_bound(len: usize) -> usize {

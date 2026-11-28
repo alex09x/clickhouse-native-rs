@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// Marks the last group of defaults (`END_OF_GRANULE_FLAG`).
-const END_OF_GRANULE: u64 = 1 << 62;
+pub(super) const END_OF_GRANULE: u64 = 1 << 62;
 
 /// `SerializationKind`: the kinds in a stack of them.
 const KIND_DEFAULT: u8 = 0;
@@ -49,9 +49,9 @@ const KIND_REPLICATED: u8 = 3;
 /// for a tuple, the kinds of each element after it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Kinds {
-    sparse: bool,
-    replicated: bool,
-    elements: Vec<Kinds>,
+    pub(super) sparse: bool,
+    pub(super) replicated: bool,
+    pub(super) elements: Vec<Kinds>,
 }
 
 impl Kinds {
@@ -102,7 +102,7 @@ fn unsupported(type_name: &str, what: &str) -> Error {
 }
 
 /// The elements of a tuple type, a `Point` being `Tuple(Float64, Float64)`.
-fn tuple_elements(type_name: &str) -> Option<Vec<(Option<&str>, &str)>> {
+pub(super) fn tuple_elements(type_name: &str) -> Option<Vec<(Option<&str>, &str)>> {
     parse_tuple_type(if type_name == "Point" {
         POINT
     } else {

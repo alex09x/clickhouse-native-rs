@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.18.0 — 2026-11-28
+
+- A Data, Totals or Extremes packet that arrives in parts is no longer
+  parsed again from its first byte on every read (#7, #41). What has come is
+  kept: every compressed frame is decompressed once, and the block is parsed
+  once, when a walk over its bytes, which builds no column, finds it whole.
+  The walk knows every layout the reader does, sparse and replicated
+  columns among them; for anything else, or anything the reader would
+  reject, the reader tries as before. A block that cannot be read ends the
+  connection instead of being read again.
+- String columns from servers before 54492 are read into one buffer grown as
+  the strings come, instead of chunks zero-filled at 80 bytes a row.
+- The SELECT of `benches/trades.rs` (500,000 rows of eight columns; wall
+  time and bytes allocated, median of ten runs) against ClickHouse 26.11
+  and 26.3. Before, both numbers depended on how many parts the reply came
+  in; now the allocations hardly do.
+
+  | server, compression | 2.17.0 | 2.18.0 (three benchmark runs) |
+  |---|---|---|
+  | 26.11, LZ4 | 96 ms, 231 MiB | 50-62 ms, 111 MiB |
+  | 26.3, LZ4 | 173 ms, 845 MiB | 42-50 ms, 111-131 MiB |
+  | 26.11, none | 166 ms, 1008 MiB | 48-53 ms, 48 MiB |
+  | 26.3, none | 252 ms, 2448 MiB | 43-50 ms, 48 MiB |
+
 ## 2.17.0 — 2026-11-28
 
 - The client speaks protocol revision 54492 (was 54491; part of #54). From

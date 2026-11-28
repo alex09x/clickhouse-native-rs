@@ -307,7 +307,7 @@ impl dyn ColumnData {
     }
 }
 
-fn parse_fixed_string(source: &str) -> Option<usize> {
+pub(super) fn parse_fixed_string(source: &str) -> Option<usize> {
     if !source.starts_with("FixedString") {
         return None;
     }
@@ -385,7 +385,7 @@ pub(super) fn parse_simple_agg_fun(source: &str) -> Option<(SimpleAggFunc, &str)
 }
 
 /// The precision of `Time64(N)`, at most 9.
-fn parse_time64(source: &str) -> Option<u32> {
+pub(super) fn parse_time64(source: &str) -> Option<u32> {
     let precision: u32 = source
         .strip_prefix("Time64(")?
         .strip_suffix(')')?
@@ -396,7 +396,7 @@ fn parse_time64(source: &str) -> Option<u32> {
 }
 
 /// `Decimal256(S)` and `Decimal(P, S)` with `P` from 39 to 76.
-fn parse_decimal256(source: &str) -> Option<(u8, u8)> {
+pub(super) fn parse_decimal256(source: &str) -> Option<(u8, u8)> {
     let (precision, scale) = if let Some(scale) = source.strip_prefix("Decimal256(") {
         (76, scale.strip_suffix(')')?.trim().parse::<u8>().ok()?)
     } else {
@@ -412,7 +412,7 @@ fn parse_decimal256(source: &str) -> Option<(u8, u8)> {
     (scale <= precision).then_some((precision, scale))
 }
 
-fn parse_decimal(source: &str) -> Option<(u8, u8, NoBits)> {
+pub(super) fn parse_decimal(source: &str) -> Option<(u8, u8, NoBits)> {
     if source.len() < 12 {
         return None;
     }
@@ -501,7 +501,7 @@ enum EnumSize {
     Enum16,
 }
 
-fn parse_enum8(input: &str) -> Option<Vec<(String, i8)>> {
+pub(super) fn parse_enum8(input: &str) -> Option<Vec<(String, i8)>> {
     match parse_enum(EnumSize::Enum8, input) {
         Some(result) => {
             let res: Vec<(String, i8)> = result
@@ -513,7 +513,7 @@ fn parse_enum8(input: &str) -> Option<Vec<(String, i8)>> {
         None => None,
     }
 }
-fn parse_enum16(input: &str) -> Option<Vec<(String, i16)>> {
+pub(super) fn parse_enum16(input: &str) -> Option<Vec<(String, i16)>> {
     parse_enum(EnumSize::Enum16, input)
 }
 
@@ -564,7 +564,7 @@ fn parse_enum(size: EnumSize, input: &str) -> Option<Vec<(String, i16)>> {
     }
 }
 
-fn parse_date_time(source: &str) -> Option<Option<String>> {
+pub(super) fn parse_date_time(source: &str) -> Option<Option<String>> {
     let word_syms = token('\\').with(any()).or(none_of("'".chars()));
     let word = token('\'')
         .with(many::<String, _, _>(word_syms))
@@ -588,7 +588,7 @@ fn parse_date_time(source: &str) -> Option<Option<String>> {
     }
 }
 
-fn parse_date_time64(source: &str) -> Option<(u32, Option<String>)> {
+pub(super) fn parse_date_time64(source: &str) -> Option<(u32, Option<String>)> {
     let integer = many1::<String, _, _>(digit()).and_then(|digits| {
         digits
             .parse::<u32>()
