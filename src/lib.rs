@@ -361,8 +361,16 @@ impl ClientHandle {
             (Some(inner), Some(server_info)) => {
                 // A server that knows the addendum waits for it before anything else.
                 let revision = client_info::negotiated(server_info.revision);
+                // This client frames packets the old way only.
+                if server_info.chunked_send == "chunked" || server_info.chunked_recv == "chunked" {
+                    return Err(Error::Other(
+                        "the server requires chunked packets (proto_caps), which this client \
+                         does not speak"
+                            .into(),
+                    ));
+                }
                 let inner = if revision >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_ADDENDUM {
-                    inner.send_only(Cmd::Addendum).await?
+                    inner.send_only(Cmd::Addendum(revision)).await?
                 } else {
                     inner
                 };

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.11.0 — 2026-11-28
+
+- The client speaks protocol revision 54470 (was 54459; #35).
+  - Sparse columns (54465): MergeTree keeps a column of mostly defaults
+    sparse, and the server sends it so; the reader expands it, also for the
+    elements of a tuple or a `Point`. An unknown serialization kind is a
+    clear error.
+  - The Hello reply's chunked framing, password complexity rules and nonce
+    are read; the addendum declines chunked framing, and a server that
+    requires it is a clear error instead of a stuck handshake.
+  - Progress carries the total bytes (54463) and the server's elapsed time
+    (54460), ProfileInfo the rows before aggregation (54469), and the
+    `TimezoneUpdate` packet (54464) is read past.
+  - SSH authentication (54466), the read-only check of tables (54467) and
+    the system keywords table (54468) change nothing this client sends.
+- A `DateTime64` before 1970 with a fraction of a second (-1 ms, say) no
+  longer panics with "No such local time" when read: the seconds and
+  nanoseconds are split counting forward from the second before. A
+  `DateTime64` column read from the server can be written again (its `save`
+  was not implemented).
+- Writing a range of a `String` column (as inserting a block in parts does)
+  costs only that range; it skipped from the start of the column each time.
+
 ## 2.10.0 — 2026-11-28
 
 - A query after a server error on the same handle no longer panics (#50). A

@@ -54,7 +54,7 @@ impl<'i, T: Read> Parser<'i, T> {
             protocol::SERVER_HELLO => self.parse_server_info()?,
             protocol::SERVER_PONG => self.parse_pong(),
             protocol::SERVER_PROGRESS => self.parse_progress(revision)?,
-            protocol::SERVER_PROFILE_INFO => self.parse_profile_info()?,
+            protocol::SERVER_PROFILE_INFO => self.parse_profile_info(revision)?,
             protocol::SERVER_TABLE_COLUMNS => self.parse_table_columns()?,
             protocol::SERVER_EXCEPTION => self.parse_exception()?,
             protocol::SERVER_DATA | protocol::SERVER_TOTALS | protocol::SERVER_EXTREMES => {
@@ -62,6 +62,12 @@ impl<'i, T: Read> Parser<'i, T> {
             }
             protocol::SERVER_LOG | protocol::SERVER_PROFILE_EVENTS => {
                 self.skip_service_block(revision)?;
+                return Ok(None);
+            }
+            // The session time zone, sent with the structure of an `input()`
+            // insert; the columns name their own zones.
+            protocol::SERVER_TIMEZONE_UPDATE => {
+                self.reader.skip_string()?;
                 return Ok(None);
             }
             protocol::SERVER_END_OF_STREAM => Packet::Eof(()),
@@ -138,6 +144,29 @@ impl<'i, T: Read> Parser<'i, T> {
             0
         };
 
+        // What the server sends and takes: chunked, notchunked, or either
+        // with "_optional".
+        let (chunked_send, chunked_recv) =
+            if fields >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_CHUNKED_PACKETS {
+                (self.reader.read_string()?, self.reader.read_string()?)
+            } else {
+                ("notchunked".into(), "notchunked".into())
+            };
+
+        // Password complexity rules (pattern, message), for clients that set
+        // passwords; not used here.
+        if fields >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_PASSWORD_COMPLEXITY_RULES {
+            for _ in 0..self.reader.read_uvarint()? {
+                self.reader.skip_string()?;
+                self.reader.skip_string()?;
+            }
+        }
+
+        // The nonce of the interserver secret, not used by clients.
+        if fields >= protocol::DBMS_MIN_REVISION_WITH_INTERSERVER_SECRET_V2 {
+            let _nonce: u64 = self.reader.read_scalar()?;
+        }
+
         let server_info = ServerInfo {
             name,
             major_version,
@@ -146,6 +175,8 @@ impl<'i, T: Read> Parser<'i, T> {
             timezone,
             display_name,
             patch_version,
+            chunked_send,
+            chunked_recv,
         };
 
         trace!("[hello]        <- {:?}", server_info);
@@ -162,6 +193,13 @@ impl<'i, T: Read> Parser<'i, T> {
             0
         };
 
+        let total_bytes =
+            if revision >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_TOTAL_BYTES_IN_PROGRESS {
+                self.reader.read_uvarint()?
+            } else {
+                0
+            };
+
         let (written_rows, written_bytes) =
             if revision >= protocol::DBMS_MIN_REVISION_WITH_CLIENT_WRITE_INFO {
                 (self.reader.read_uvarint()?, self.reader.read_uvarint()?)
@@ -169,12 +207,21 @@ impl<'i, T: Read> Parser<'i, T> {
                 (0, 0)
             };
 
+        let elapsed_ns =
+            if revision >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_SERVER_QUERY_TIME_IN_PROGRESS {
+                self.reader.read_uvarint()?
+            } else {
+                0
+            };
+
         let progress = Progress {
             rows,
             bytes,
             total_rows,
+            total_bytes,
             written_rows,
             written_bytes,
+            elapsed_ns,
         };
 
         trace!(
@@ -189,15 +236,22 @@ impl<'i, T: Read> Parser<'i, T> {
         Ok(Packet::Progress(progress))
     }
 
-    fn parse_profile_info(&mut self) -> Result<Packet<()>> {
-        let info = Packet::ProfileInfo(ProfileInfo {
+    fn parse_profile_info(&mut self, revision: u64) -> Result<Packet<()>> {
+        let mut info = ProfileInfo {
             rows: self.reader.read_uvarint()?,
             blocks: self.reader.read_uvarint()?,
             bytes: self.reader.read_uvarint()?,
             applied_limit: self.reader.read_scalar()?,
             rows_before_limit: self.reader.read_uvarint()?,
             calculated_rows_before_limit: self.reader.read_scalar()?,
-        });
+            applied_aggregation: false,
+            rows_before_aggregation: 0,
+        };
+        if revision >= protocol::DBMS_MIN_REVISION_WITH_ROWS_BEFORE_AGGREGATION {
+            info.applied_aggregation = self.reader.read_scalar()?;
+            info.rows_before_aggregation = self.reader.read_uvarint()?;
+        }
+        let info = Packet::ProfileInfo(info);
 
         trace!("profile_info: {:?}", info);
         Ok(info)
@@ -303,7 +357,8 @@ mod test {
     #[test]
     fn test_hello_fields_follow_the_announced_revision() {
         // A newer server writes the fields of the revision the client
-        // announced: name, version, revision, time zone, display name, patch.
+        // announced: name, version, revision, time zone, display name, patch,
+        // chunked framing, password rules, nonce.
         use crate::binary::Encoder;
 
         let mut encoder = Encoder::new();
@@ -315,6 +370,12 @@ mod test {
         encoder.string("Europe/Berlin");
         encoder.string("ram9");
         encoder.uvarint(3);
+        encoder.string("notchunked_optional");
+        encoder.string("chunked_optional");
+        encoder.uvarint(1);
+        encoder.string("^.{12,}$");
+        encoder.string("at least 12 characters");
+        encoder.write(0x0123_4567_89ab_cdef_u64);
         encoder.uvarint(protocol::SERVER_PONG);
         let bytes = encoder.get_buffer();
         let mut cursor = Cursor::new(&bytes[..]);
@@ -329,6 +390,7 @@ mod test {
         };
         assert_eq!((server.revision, server.patch_version), (54498, 3));
         assert_eq!(server.display_name, "ram9");
+        assert_eq!(server.chunked_recv, "chunked_optional");
         let next = Parser::new(&mut cursor, &info).parse_packet(0);
         assert!(matches!(next, Ok(Packet::Pong(()))), "{next:?}");
     }

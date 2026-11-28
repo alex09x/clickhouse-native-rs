@@ -13,8 +13,8 @@ use crate::{
 /// Represents Clickhouse commands.
 pub(crate) enum Cmd {
     Hello(Context),
-    /// Sent after the server's Hello, not answered.
-    Addendum,
+    /// Sent after the server's Hello at this negotiated revision, not answered.
+    Addendum(u64),
     Ping,
     SendQuery(Query, Context),
     SendData(Block, Context),
@@ -42,7 +42,7 @@ enum SettingsBinaryFormat {
 fn encode_command(cmd: &Cmd) -> Result<Vec<u8>> {
     match cmd {
         Cmd::Hello(context) => encode_hello(context),
-        Cmd::Addendum => Ok(encode_addendum()),
+        Cmd::Addendum(revision) => Ok(encode_addendum(*revision)),
         Cmd::Ping => Ok(encode_ping()),
         Cmd::SendQuery(query, context) => encode_query(query, context),
         Cmd::SendData(block, context) => encode_data(block, context),
@@ -195,12 +195,17 @@ fn start_time_microseconds() -> i64 {
         .map_or(0, |since| since.as_micros() as i64)
 }
 
-/// The addendum a client sends right after the server's Hello: the quota key.
-fn encode_addendum() -> Vec<u8> {
+/// The addendum a client sends right after the server's Hello: the quota key
+/// and, from 54470, the framing it sends and takes: never chunked.
+fn encode_addendum(revision: u64) -> Vec<u8> {
     trace!("[addendum]     -> quota key");
 
     let mut encoder = Encoder::new();
     encoder.string("");
+    if revision >= protocol::DBMS_MIN_PROTOCOL_VERSION_WITH_CHUNKED_PACKETS {
+        encoder.string("notchunked");
+        encoder.string("notchunked");
+    }
     encoder.get_buffer()
 }
 
