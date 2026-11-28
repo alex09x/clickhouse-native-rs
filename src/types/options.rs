@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     errors::{Error, Result, UrlError},
-    types::Compression,
+    types::{block::DEFAULT_ZSTD_LEVEL, Compression},
 };
 use percent_encoding::percent_decode;
 use url::Url;
@@ -383,6 +383,28 @@ impl Options {
         Self {
             addr: addr.into(),
             ..Self::default()
+        }
+    }
+
+    /// The ZSTD level for data the client sends: the `network_zstd_compression_level`
+    /// setting when it holds a valid level (1 to 22), otherwise 3, the server's
+    /// default since ClickHouse 26.9. The setting also goes to the server, which
+    /// uses it for its own ZSTD replies.
+    pub(crate) fn zstd_level(&self) -> i32 {
+        let level = self
+            .settings
+            .get("network_zstd_compression_level")
+            .and_then(|setting| match &setting.value {
+                SettingType::String(value) => value.trim().parse::<i32>().ok(),
+                SettingType::UInt64(value) => i32::try_from(*value).ok(),
+                SettingType::Float64(value) if value.is_finite() && value.fract() == 0.0 => {
+                    Some(*value as i32)
+                }
+                SettingType::Float64(_) | SettingType::Bool(_) => None,
+            });
+        match level {
+            Some(level) if (1..=22).contains(&level) => level,
+            _ => DEFAULT_ZSTD_LEVEL,
         }
     }
 
@@ -939,6 +961,29 @@ mod test {
         let options = from_url("tcp://localhost?compression=zstd").unwrap();
         assert_eq!(options.compression, Compression::Zstd);
         from_url("tcp://localhost?compression=brotli").unwrap_err();
+    }
+
+    #[test]
+    fn test_zstd_level() {
+        let level = |url: &str| from_url(url).unwrap().zstd_level();
+        assert_eq!(level("tcp://localhost?compression=zstd"), 3);
+        assert_eq!(
+            level("tcp://localhost?compression=zstd&network_zstd_compression_level=1"),
+            1
+        );
+        assert_eq!(level("tcp://localhost?network_zstd_compression_level=9"), 9);
+        assert_eq!(level("tcp://localhost?network_zstd_compression_level=0"), 3);
+        assert_eq!(level("tcp://localhost?network_zstd_compression_level=x"), 3);
+
+        let with = |value: SettingType| {
+            Options::default()
+                .with_setting("network_zstd_compression_level", value, true)
+                .zstd_level()
+        };
+        assert_eq!(with(SettingType::UInt64(5)), 5);
+        assert_eq!(with(SettingType::Float64(9.0)), 9);
+        assert_eq!(with(SettingType::Float64(2.5)), 3);
+        assert_eq!(with(SettingType::Bool(true)), 3);
     }
 
     #[cfg(feature = "tls-rustls")]

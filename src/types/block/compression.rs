@@ -49,8 +49,10 @@ const MAX_DECOMPRESSED_SIZE: usize = 0x1000_0000;
 /// Uncompressed bytes per frame the client sends (ClickHouse's default
 /// `max_compress_block_size`).
 const MAX_FRAME_INPUT: usize = 1 << 20;
-/// ClickHouse's default `network_zstd_compression_level`.
-const ZSTD_LEVEL: i32 = 1;
+/// The ZSTD level used when the connection settings do not name one: the
+/// default of `network_zstd_compression_level` since ClickHouse 26.9 (it was 1
+/// before).
+pub(crate) const DEFAULT_ZSTD_LEVEL: i32 = 3;
 /// How much the buffer for compressed bytes grows per read.
 const READ_STEP: usize = 1 << 16;
 
@@ -71,7 +73,8 @@ pub enum Compression {
     None,
     /// LZ4.
     Lz4,
-    /// ZSTD, level 1.
+    /// ZSTD, at the level of the `network_zstd_compression_level` setting of
+    /// the connection, or 3 (ClickHouse's default since 26.9) when it is not set.
     Zstd,
 }
 
@@ -107,16 +110,22 @@ impl fmt::Display for Compression {
 }
 
 thread_local! {
-    static ZSTD_COMPRESSOR: RefCell<Option<Compressor<'static>>> = const { RefCell::new(None) };
+    static ZSTD_COMPRESSOR: RefCell<Option<(i32, Compressor<'static>)>> = const { RefCell::new(None) };
     static ZSTD_DECOMPRESSOR: RefCell<Option<Decompressor<'static>>> = const { RefCell::new(None) };
 }
 
-/// Appends `data` to `out` as one or more compressed frames.
-pub(crate) fn compress(method: Compression, data: &[u8], out: &mut Vec<u8>) -> Result<()> {
+/// Appends `data` to `out` as one or more compressed frames; `zstd_level`
+/// applies to `Compression::Zstd`.
+pub(crate) fn compress(
+    method: Compression,
+    zstd_level: i32,
+    data: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<()> {
     let mut rest = data;
     loop {
         let (chunk, tail) = rest.split_at(rest.len().min(MAX_FRAME_INPUT));
-        write_frame(method, chunk, out)?;
+        write_frame(method, zstd_level, chunk, out)?;
         rest = tail;
         if rest.is_empty() {
             return Ok(());
@@ -124,7 +133,12 @@ pub(crate) fn compress(method: Compression, data: &[u8], out: &mut Vec<u8>) -> R
     }
 }
 
-fn write_frame(method: Compression, chunk: &[u8], out: &mut Vec<u8>) -> Result<()> {
+fn write_frame(
+    method: Compression,
+    zstd_level: i32,
+    chunk: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<()> {
     let start = out.len();
     let header_start = start + CHECKSUM_SIZE;
     let payload_start = header_start + HEADER_SIZE;
@@ -143,7 +157,7 @@ fn write_frame(method: Compression, chunk: &[u8], out: &mut Vec<u8>) -> Result<(
             chunk.len()
         }
         Compression::Lz4 => lz4_compress(chunk, payload)?,
-        Compression::Zstd => zstd_compress(chunk, payload)?,
+        Compression::Zstd => zstd_compress(chunk, payload, zstd_level)?,
     };
     out.truncate(payload_start + written);
 
@@ -287,13 +301,18 @@ fn lz4_decompress(src: &[u8], original: usize, out: &mut Vec<u8>) -> Result<usiz
     Ok(produced as usize)
 }
 
-fn zstd_compress(src: &[u8], dst: &mut [u8]) -> Result<usize> {
+fn zstd_compress(src: &[u8], dst: &mut [u8], level: i32) -> Result<usize> {
     ZSTD_COMPRESSOR.with(|cell| {
         let mut cell = cell.borrow_mut();
-        if cell.is_none() {
-            *cell = Some(Compressor::new(ZSTD_LEVEL)?);
+        match cell.as_mut() {
+            None => *cell = Some((level, Compressor::new(level)?)),
+            Some((current, compressor)) if *current != level => {
+                compressor.set_compression_level(level)?;
+                *current = level;
+            }
+            Some(_) => {}
         }
-        let compressor = cell.as_mut().expect("created above");
+        let (_, compressor) = cell.as_mut().expect("created above");
         Ok(compressor.compress_to_buffer(src, dst)?)
     })
 }
@@ -358,7 +377,7 @@ mod test {
             for len in [0, 1, 1000, MAX_FRAME_INPUT, 3 * MAX_FRAME_INPUT + 17] {
                 let data = sample(len);
                 let mut out = Vec::new();
-                compress(method, &data, &mut out).unwrap();
+                compress(method, DEFAULT_ZSTD_LEVEL, &data, &mut out).unwrap();
                 assert_eq!(read_all(&out), data, "{method} with {len} bytes");
             }
         }
@@ -368,7 +387,7 @@ mod test {
     fn test_frames_are_split_at_one_mebibyte() {
         let data = sample(2 * MAX_FRAME_INPUT + 1);
         let mut out = Vec::new();
-        compress(Compression::Zstd, &data, &mut out).unwrap();
+        compress(Compression::Zstd, DEFAULT_ZSTD_LEVEL, &data, &mut out).unwrap();
 
         let mut originals = Vec::new();
         let mut rest = &out[..];
@@ -384,7 +403,7 @@ mod test {
 
     fn frame(method: Compression, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        compress(method, data, &mut out).unwrap();
+        compress(method, DEFAULT_ZSTD_LEVEL, data, &mut out).unwrap();
         out
     }
 
@@ -467,6 +486,25 @@ mod test {
         );
         rehash(&mut bytes);
         assert!(read_error(&bytes).contains("ZSTD frame holds 100 bytes"));
+    }
+
+    #[test]
+    fn test_compressor_follows_the_requested_level() {
+        let data: Vec<u8> = (0..200_000_u32)
+            .flat_map(|i| (i.wrapping_mul(2_654_435_761) % 1000).to_le_bytes())
+            .collect();
+        let reference = |level| zstd::bulk::compress(&data, level).unwrap();
+        assert_ne!(
+            reference(1),
+            reference(9),
+            "the input must tell the levels apart"
+        );
+
+        let mut payload = vec![0_u8; zstd::zstd_safe::compress_bound(data.len())];
+        for level in [1, 9, 1] {
+            let written = zstd_compress(&data, &mut payload, level).unwrap();
+            assert_eq!(payload[..written], reference(level)[..], "level {level}");
+        }
     }
 
     #[test]

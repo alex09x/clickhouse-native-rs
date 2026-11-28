@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 — 2026-11-28
+
+- ZSTD compresses at the level of the `network_zstd_compression_level`
+  setting of the connection (for example `network_zstd_compression_level=1`
+  in the URL), and at 3 when it is not set: the server default since
+  ClickHouse 26.9. Releases 1.2.0 and 1.3.0 always used level 1.
+
 ## 1.3.0 — 2026-11-28
 
 - Building a block from a `Vec` of numbers takes the vector as the column's

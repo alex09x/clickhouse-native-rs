@@ -17,7 +17,9 @@ pub use self::{
     compression::Compression,
     row::{Row, Rows},
 };
-pub(crate) use self::{chunk_iterator::ChunkIterator, row::BlockRef};
+pub(crate) use self::{
+    chunk_iterator::ChunkIterator, compression::DEFAULT_ZSTD_LEVEL, row::BlockRef,
+};
 
 mod block_info;
 mod builder;
@@ -288,7 +290,17 @@ impl<K: ColumnType> Block<K> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn write(&self, encoder: &mut Encoder, compression: Compression) -> Result<()> {
+        self.write_with(encoder, compression, compression::DEFAULT_ZSTD_LEVEL)
+    }
+
+    fn write_with(
+        &self,
+        encoder: &mut Encoder,
+        compression: Compression,
+        zstd_level: i32,
+    ) -> Result<()> {
         if !compression.is_enabled() {
             self.write_raw(encoder);
             return Ok(());
@@ -296,7 +308,12 @@ impl<K: ColumnType> Block<K> {
 
         let mut raw = Encoder::new();
         self.write_raw(&mut raw);
-        compression::compress(compression, raw.get_buffer_ref(), encoder.buffer_mut())
+        compression::compress(
+            compression,
+            zstd_level,
+            raw.get_buffer_ref(),
+            encoder.buffer_mut(),
+        )
     }
 
     fn write_raw(&self, encoder: &mut Encoder) {
@@ -309,10 +326,15 @@ impl<K: ColumnType> Block<K> {
         }
     }
 
-    pub(crate) fn send_data(&self, encoder: &mut Encoder, compression: Compression) -> Result<()> {
+    pub(crate) fn send_data(
+        &self,
+        encoder: &mut Encoder,
+        compression: Compression,
+        zstd_level: i32,
+    ) -> Result<()> {
         encoder.uvarint(protocol::CLIENT_DATA);
         encoder.string(""); // temporary table
-        self.write(encoder, compression)
+        self.write_with(encoder, compression, zstd_level)
     }
 
     pub(crate) fn chunks(self, n: usize) -> ChunkIterator<K> {

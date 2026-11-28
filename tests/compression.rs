@@ -87,14 +87,22 @@ fn check(block: &Block<Complex>, rows: usize) {
 }
 
 async fn round_trip(client: Compression, server: Option<&str>) {
+    round_trip_at_level(client, server, None).await
+}
+
+async fn round_trip_at_level(client: Compression, server: Option<&str>, zstd_level: Option<u64>) {
     let mut options = base_options().compression(client);
     if let Some(method) = server {
         options = options.with_setting("network_compression_method", method, true);
     }
+    if let Some(level) = zstd_level {
+        options = options.with_setting("network_zstd_compression_level", level, true);
+    }
     let table = format!(
-        "compression_{}_{}",
+        "compression_{}_{}_{}",
         client,
-        server.unwrap_or("default").to_lowercase()
+        server.unwrap_or("default").to_lowercase(),
+        zstd_level.map_or("default".to_string(), |level| level.to_string())
     );
 
     let pool = Pool::new(options);
@@ -158,4 +166,14 @@ async fn test_compression_zstd_server_lz4() {
 #[tokio::test]
 async fn test_compression_zstd_server_zstd() {
     round_trip(Compression::Zstd, Some("ZSTD")).await;
+}
+
+#[tokio::test]
+async fn test_compression_zstd_level_1() {
+    round_trip_at_level(Compression::Zstd, Some("ZSTD"), Some(1)).await;
+}
+
+#[tokio::test]
+async fn test_compression_zstd_level_9() {
+    round_trip_at_level(Compression::Zstd, Some("ZSTD"), Some(9)).await;
 }

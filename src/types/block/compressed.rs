@@ -80,11 +80,11 @@ mod test {
 
     #[test]
     fn test_empty_frame_is_skipped() {
-        use crate::types::block::compression::{compress, Compression};
+        use crate::types::block::compression::{compress, Compression, DEFAULT_ZSTD_LEVEL};
 
         let mut source = Vec::new();
-        compress(Compression::Zstd, b"", &mut source).unwrap();
-        compress(Compression::Lz4, b"abc", &mut source).unwrap();
+        compress(Compression::Zstd, DEFAULT_ZSTD_LEVEL, b"", &mut source).unwrap();
+        compress(Compression::Lz4, DEFAULT_ZSTD_LEVEL, b"abc", &mut source).unwrap();
 
         let mut cursor = io::Cursor::new(&source[..]);
         let mut reader = make(&mut cursor);
