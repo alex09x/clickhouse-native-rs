@@ -1,6 +1,6 @@
 [package]
 name = "clickhouse-native-rs"
-version = "2.22.0"
+version = "2.22.1"
 authors = [
     "Mikhail Sukharev <suharev7@gmail.com>",
     "Alexander Panasenko <alex@prod.codes>",
@@ -14,7 +14,7 @@ readme = "README.md"
 keywords = ["clickhouse", "database", "tokio", "native", "async"]
 categories = ["database"]
 edition = "2021"
-exclude = ["tests/*", "examples/*", "benches/*", "extras/*", ".github/*", "docker-compose.yml"]
+exclude = ["tests/*", "examples/*", "benches/compare/*", "extras/*", ".github/*", "docker-compose.yml"]
 
 [lib]
 name = "clickhouse_native_rs"

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.22.1 — 2026-11-28
+
+- The package holds `benches/trades.rs` again (#69). Since 1.3.0 the
+  manifest declares the `trades` bench while the package left out every
+  file under `benches/`, so the published `Cargo.toml` named a target
+  that was not there, and docs.rs failed to prepare every version from
+  1.3.0 on ("uncategorized prepare error"). Only `benches/compare/`, a
+  workspace of its own, stays out.
+
 ## 2.22.0 — 2026-11-28
 
 - `JSON` and `JSON(...)` columns (#39), `SqlType::Json`, `Value::Json` and
