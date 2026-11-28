@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.1.0 — 2026-11-28
+
+- The fast column iterators check the type they read a column as against
+  the column itself: calling the public `Iterable::iter` or
+  `iter_with_props` with a type that does not match the column is an
+  error. It used to read the column's memory as that type, past its end for
+  wider types or for a null map read as array offsets (#26; upstream
+  #223, #224). The node that hands out its storage does the check, so it
+  also covers nested `Nullable`, `Array` and `Map` columns.
+- Columns, strings to skip and the transport buffer are read into
+  initialised memory; `Read::read` was given uninitialised buffers.
+- Iterating a column of a `Block<Complex>` no longer extends the lifetime of
+  a temporary column with `transmute`: the chunks are kept as columns, and
+  the complex `Iterable` borrows the column for as long as its iterator
+  lives. A type the chunks cannot be read as is an error of `iter()` instead
+  of a panic in `next()`.
+- `iter::<HashMap<Vec<K>, V>>()` reads `Map` columns with array keys from the
+  key arrays, and `FixedString` keys from the key column; it read the map's
+  own offsets as the keys' offsets, and the bytes of `FixedString` keys from
+  the values. Keys of `Nullable` elements keep their route to the key column
+  too.
+- A `Map` type passed for a column that is not a map is an error instead of
+  an arithmetic overflow.
+- A `LowCardinality` column read as its dictionary type (`Date` for
+  `LowCardinality(Date)`) through `Iterable` is an error; it returned the
+  dictionary entries instead of the rows.
+- The transport reads at most 256 KiB at a time into zeroed memory.
+- `Int256` and `UInt256` are `#[repr(transparent)]` over their 32 bytes,
+  which their columns rely on.
+
 ## 2.0.0 — 2026-11-28
 
 Breaking:

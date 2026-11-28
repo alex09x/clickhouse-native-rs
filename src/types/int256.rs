@@ -11,7 +11,9 @@
 //! `Int256` and `UInt256`, the 256-bit integers of ClickHouse, which Rust has
 //! no primitive type for.
 //!
-//! Each keeps its 32 little-endian bytes, the layout the Native format uses.
+//! Each keeps its 32 little-endian bytes, the layout the Native format uses;
+//! `#[repr(transparent)]` guarantees it, since columns are read and written as
+//! raw bytes.
 //! `Int256` converts from `i8` to `i128` and from `u8` to `u128`, `UInt256`
 //! from `u8` to `u128`; `Int256` converts to `i128` and `UInt256` to `u128`
 //! when the value fits, and each converts to the other when it fits. Both
@@ -157,6 +159,7 @@ impl error::Error for Int256Error {}
 /// assert_eq!(i128::try_from(Int256::from(i128::MIN)), Ok(i128::MIN));
 /// ```
 #[derive(Copy, Clone, Default, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct Int256([u8; 32]);
 
 /// A ClickHouse `UInt256`: an unsigned 256-bit integer.
@@ -170,6 +173,7 @@ pub struct Int256([u8; 32]);
 /// assert_eq!(u128::try_from(UInt256::from(7_u8)), Ok(7));
 /// ```
 #[derive(Copy, Clone, Default, PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct UInt256([u8; 32]);
 
 impl Int256 {

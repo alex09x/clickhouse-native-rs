@@ -15,7 +15,7 @@ use crate::{
     errors::{Error, FromSqlError, Result},
     types::{
         column::{
-            column_data::{ArcColumnData, LowCardinalityAccessor},
+            column_data::LowCardinalityAccessor,
             date::DateTimeInternals,
             datetime64::{to_datetime, to_native_datetime_opt},
             low_cardinality::{LowCardinalityIndex, LowCardinalityInternals},
@@ -55,6 +55,7 @@ macro_rules! simple_num_iterable {
                             &[&mut ptr, &mut size as *mut usize as *mut *const u8],
                             0,
                             props,
+                            &SqlType::$k,
                         )?;
                         assert_ne!(ptr, ptr::null());
                         Ok(slice::from_raw_parts(ptr as *const $t, size).iter())
@@ -829,7 +830,7 @@ impl<'a> Iterable<'a, Simple> for Ipv4Addr {
     ) -> Result<Self::Iter> {
         let inner = unsafe {
             let mut inner: *const u8 = ptr::null();
-            column.get_internal(&[&mut inner], 0, props)?;
+            column.get_internal(&[&mut inner], 0, props, &SqlType::Ipv4)?;
             &*(inner as *const Vec<u8>)
         };
 
@@ -854,7 +855,7 @@ impl<'a> Iterable<'a, Simple> for Ipv6Addr {
     ) -> Result<Self::Iter> {
         let inner = unsafe {
             let mut inner: *const u8 = ptr::null();
-            column.get_internal(&[&mut inner], 0, props)?;
+            column.get_internal(&[&mut inner], 0, props, &SqlType::Ipv6)?;
             &*(inner as *const Vec<u8>)
         };
 
@@ -879,7 +880,7 @@ impl<'a> Iterable<'a, Simple> for uuid::Uuid {
     ) -> Result<Self::Iter> {
         let inner = unsafe {
             let mut inner: *const u8 = ptr::null();
-            column.get_internal(&[&mut inner], 0, props)?;
+            column.get_internal(&[&mut inner], 0, props, &SqlType::Uuid)?;
             &*(inner as *const Vec<u8>)
         };
 
@@ -908,7 +909,7 @@ impl<'a> Iterable<'a, Simple> for &[u8] {
             | SqlType::LowCardinality(&SqlType::FixedString(_)) => {
                 let mut internals = LowCardinalityInternals::default();
                 unsafe {
-                    column.get_internals(&mut internals, 1, 0)?;
+                    column.get_internals(&mut internals, 1, 0, &column_type)?;
                     size = (*internals.index).len();
                     StringInnerIterator::LowCardinality(internals.index, internals.accessor)
                 }
@@ -920,6 +921,7 @@ impl<'a> Iterable<'a, Simple> for &[u8] {
                         &[&mut string_pool, &mut size as *mut usize as *mut *const u8],
                         0,
                         props,
+                        &SqlType::String,
                     )?;
                     &*(string_pool as *const StringPool)
                 };
@@ -931,7 +933,8 @@ impl<'a> Iterable<'a, Simple> for &[u8] {
                     column.get_internal(
                         &[&mut buffer, &mut size as *mut usize as *mut *const u8],
                         0,
-                        0,
+                        props,
+                        &column_type,
                     )?;
                     assert_ne!(buffer, ptr::null());
                     buffer
@@ -961,7 +964,7 @@ impl<'a> Iterable<'a, Simple> for Decimal {
     fn iter_with_props(
         column: &'a Column<Simple>,
         column_type: SqlType,
-        _props: u32,
+        props: u32,
     ) -> Result<Self::Iter> {
         let SqlType::Decimal(precision, scale) = column_type else {
             return Err(Error::FromSql(FromSqlError::InvalidType {
@@ -981,7 +984,8 @@ impl<'a> Iterable<'a, Simple> for Decimal {
                     &mut nobits as *mut NoBits as *mut *const u8,
                 ],
                 0,
-                0,
+                props,
+                &column_type,
             )?;
             assert_ne!(ptr, ptr::null());
             (ptr, size, nobits)
@@ -1028,6 +1032,7 @@ impl<'a> Iterable<'a, Simple> for bool {
                 &[&mut ptr, &mut size as *mut usize as *mut *const u8],
                 0,
                 props,
+                &SqlType::Bool,
             )?;
             assert_ne!(ptr, ptr::null());
             Ok(slice::from_raw_parts(ptr as *const bool, size).iter())
@@ -1052,14 +1057,14 @@ impl<'a> Iterable<'a, Simple> for DateTime<Tz> {
                 let mut lc_inter = LowCardinalityInternals::default();
                 dt_inter = DateTimeInternals::default();
                 unsafe {
-                    column.get_internals(&mut lc_inter, 1, 0)?;
-                    column.get_internals(&mut dt_inter, 0, 0)?;
+                    column.get_internals(&mut lc_inter, 1, 0, &column_type)?;
+                    column.get_internals(&mut dt_inter, 0, 0, &column_type)?;
                     len = (*lc_inter.index).len();
                 }
                 lc_index = Some(lc_inter.index);
             }
             SqlType::DateTime(_) => {
-                dt_inter = date_iter(column, props)?;
+                dt_inter = date_iter(column, props, &column_type)?;
                 len = dt_inter.len;
                 lc_index = None;
             }
@@ -1107,14 +1112,14 @@ impl<'a> Iterable<'a, Simple> for NaiveDateTime {
                 let mut lc_inter = LowCardinalityInternals::default();
                 dt_inter = DateTimeInternals::default();
                 unsafe {
-                    column.get_internals(&mut lc_inter, 1, 0)?;
-                    column.get_internals(&mut dt_inter, 0, 0)?;
+                    column.get_internals(&mut lc_inter, 1, 0, &column_type)?;
+                    column.get_internals(&mut dt_inter, 0, 0, &column_type)?;
                     len = (*lc_inter.index).len();
                 }
                 lc_index = Some(lc_inter.index);
             }
             SqlType::DateTime(_) => {
-                dt_inter = date_iter(column, props)?;
+                dt_inter = date_iter(column, props, &column_type)?;
                 len = dt_inter.len;
                 lc_index = None;
             }
@@ -1167,14 +1172,14 @@ impl<'a> Iterable<'a, Simple> for NaiveDate {
                 let mut lc_inter = LowCardinalityInternals::default();
                 dt_inter = DateTimeInternals::default();
                 unsafe {
-                    column.get_internals(&mut lc_inter, 1, 0)?;
-                    column.get_internals(&mut dt_inter, 0, 0)?;
+                    column.get_internals(&mut lc_inter, 1, 0, &column_type)?;
+                    column.get_internals(&mut dt_inter, 0, 0, &column_type)?;
                     len = (*lc_inter.index).len();
                 }
                 lc_index = Some(lc_inter.index);
             }
             SqlType::Date => {
-                dt_inter = date_iter(column, props)?;
+                dt_inter = date_iter(column, props, &column_type)?;
                 len = dt_inter.len;
                 lc_index = None;
                 assert!(dt_inter.precision.is_none());
@@ -1197,9 +1202,9 @@ impl<'a> Iterable<'a, Simple> for NaiveDate {
     }
 }
 
-fn date_iter(column: &Column<Simple>, props: u32) -> Result<DateTimeInternals> {
+fn date_iter(column: &Column<Simple>, props: u32, expected: &SqlType) -> Result<DateTimeInternals> {
     let mut internals = DateTimeInternals::default();
-    unsafe { column.get_internals(&mut internals, 0, props) }?;
+    unsafe { column.get_internals(&mut internals, 0, props, expected) }?;
     assert_ne!(internals.begin, ptr::null());
     Ok(internals)
 }
@@ -1216,7 +1221,8 @@ where
         props: u32,
     ) -> Result<Self::Iter> {
         let inner = if let SqlType::Nullable(inner_type) = column_type {
-            T::iter(column, inner_type.clone())?
+            // The route through a Map key goes on to the payload.
+            T::iter_with_props(column, inner_type.clone(), props)?
         } else {
             return Err(Error::FromSql(FromSqlError::InvalidType {
                 src: column_type.to_string(),
@@ -1231,6 +1237,7 @@ where
                 &[&mut ptr, &mut size as *mut usize as *mut *const u8],
                 column_type.level(),
                 props,
+                &column_type,
             )?;
             assert_ne!(ptr, ptr::null());
             let end = ptr.add(size);
@@ -1272,7 +1279,9 @@ where
             column.get_internal(
                 &[&mut ptr, &mut size as *mut usize as *mut *const u8],
                 column_type.level(),
-                0,
+                // A Map routes the offsets of an array key by props.
+                props,
+                &column_type,
             )?;
             assert_ne!(ptr, ptr::null());
             slice::from_raw_parts(ptr as *const u64, size)
@@ -1301,7 +1310,16 @@ where
         props: u32,
     ) -> Result<Self::Iter> {
         let inner = if let SqlType::Map(k_type, v_type) = column_type {
-            let k_level = (column.sql_type().map_level() - column_type.map_level()) as u32;
+            let k_level = column
+                .sql_type()
+                .map_level()
+                .checked_sub(column_type.map_level())
+                .ok_or_else(|| {
+                    Error::FromSql(FromSqlError::InvalidType {
+                        src: column.sql_type().to_string(),
+                        dst: column_type.to_string(),
+                    })
+                })? as u32;
             let k_props = 1 | (k_level << 1);
             (
                 K::iter_with_props(column, k_type.clone(), k_props)?,
@@ -1321,6 +1339,7 @@ where
                 &[&mut ptr, &mut size as *mut usize as *mut *const u8],
                 column_type.level(),
                 props,
+                &column_type,
             )?;
 
             assert!(!ptr.is_null());
@@ -1340,11 +1359,8 @@ pub struct ComplexIterator<'a, T>
 where
     T: Iterable<'a, Simple>,
 {
-    column_type: SqlType,
-
-    data: &'a Vec<ArcColumnData>,
-
-    current_index: usize,
+    /// The iterators of the chunks after the current one.
+    chunks: std::vec::IntoIter<<T as Iterable<'a, Simple>>::Iter>,
     current: Option<<T as Iterable<'a, Simple>>::Iter>,
 
     _marker: marker::PhantomData<T>,
@@ -1357,50 +1373,13 @@ where
     type Item = <<T as Iterable<'a, Simple>>::Iter as Iterator>::Item;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.current_index == self.data.len() && self.current.is_none() {
-            return None;
-        }
-
-        if self.current.is_none() {
-            loop {
-                if self.current_index >= self.data.len() {
-                    return None;
-                }
-                if self.data[self.current_index].len() > 0 {
-                    break;
-                }
-                self.current_index += 1;
+        loop {
+            if let Some(item) = self.current.as_mut().and_then(Iterator::next) {
+                return Some(item);
             }
-
-            let column: Column<Simple> = Column {
-                name: String::new(),
-                data: self.data[self.current_index].clone(),
-                _marker: marker::PhantomData,
-            };
-
-            let iter = unsafe {
-                T::iter(
-                    mem::transmute::<&Column<Simple>, &'a Column<Simple>>(&column),
-                    self.column_type.clone(),
-                )
-            }
-            .unwrap();
-
-            self.current = Some(iter);
-            self.current_index += 1;
-        }
-
-        let ret = match self.current {
-            None => None,
-            Some(ref mut iter) => iter.next(),
-        };
-
-        match ret {
-            None => {
-                self.current = None;
-                self.next()
-            }
-            Some(r) => Some(r),
+            // A finished chunk is dropped, so it is never polled again.
+            self.current = self.chunks.next();
+            self.current.as_ref()?;
         }
     }
 }
@@ -1412,29 +1391,35 @@ where
     type Iter = ComplexIterator<'a, T>;
 
     fn iter_with_props(
-        column: &Column<Complex>,
+        column: &'a Column<Complex>,
         column_type: SqlType,
         props: u32,
     ) -> Result<Self::Iter> {
-        let data: &Vec<ArcColumnData> = unsafe {
-            let mut data: *const Vec<ArcColumnData> = ptr::null();
+        // The chunks live in the column, so they are borrowed for as long.
+        let data: &'a Vec<Column<Simple>> = unsafe {
+            let mut data: *const Vec<Column<Simple>> = ptr::null();
 
             column.get_internal(
-                &[&mut data as *mut *const Vec<ArcColumnData> as *mut *const u8],
+                &[&mut data as *mut *const Vec<Column<Simple>> as *mut *const u8],
                 0xff,
                 props,
+                &column_type,
             )?;
 
             &*data
         };
 
+        // Every chunk's iterator is made here, so that a type the chunks cannot
+        // be read as is an error of this call rather than a panic later.
+        let chunks = data
+            .iter()
+            .filter(|chunk| chunk.len() > 0)
+            .map(|chunk| T::iter(chunk, column_type.clone()))
+            .collect::<Result<Vec<_>>>()?;
+
         Ok(ComplexIterator {
-            column_type,
-            data,
-
-            current_index: 0,
+            chunks: chunks.into_iter(),
             current: None,
-
             _marker: marker::PhantomData,
         })
     }
@@ -1479,5 +1464,56 @@ mod test {
         }
 
         assert_eq!(aa, expected)
+    }
+
+    /// `Iterable` is public and takes the column type from its caller. A type
+    /// that does not match the column is an error, where the fast iterators
+    /// used to read the storage as that type, past its end for wider types.
+    #[test]
+    fn test_wrong_column_type_is_an_error() {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
+        use super::Iterable;
+        use crate::types::{Int256, Simple, SqlType};
+
+        let block = Block::new()
+            .column("u8", vec![1_u8, 2])
+            .column("n", vec![Some(1_u64), None])
+            .column("ip", vec![Ipv6Addr::LOCALHOST, Ipv6Addr::UNSPECIFIED])
+            .column("s", vec!["a", "b"]);
+        let u8_column = block.get_column("u8").unwrap();
+        let nullable = block.get_column("n").unwrap();
+
+        assert!(<Int256 as Iterable<Simple>>::iter(u8_column, SqlType::Int256).is_err());
+        assert!(<u64 as Iterable<Simple>>::iter(u8_column, SqlType::UInt64).is_err());
+        // The nulls of a Nullable column are not the offsets of an Array.
+        let array = SqlType::Array(SqlType::UInt64.into());
+        assert!(<Vec<u64> as Iterable<Simple>>::iter(nullable, array).is_err());
+        // A plain column has no nulls.
+        let nullable_u8 = SqlType::Nullable(SqlType::UInt8.into());
+        assert!(<Option<u8> as Iterable<Simple>>::iter(u8_column, nullable_u8).is_err());
+        let ip = block.get_column("ip").unwrap();
+        assert!(<Ipv4Addr as Iterable<Simple>>::iter(ip, SqlType::Ipv4).is_err());
+        let strings = block.get_column("s").unwrap();
+        assert!(<u64 as Iterable<Simple>>::iter(strings, SqlType::UInt64).is_err());
+
+        let map = SqlType::Map(SqlType::UInt8.into(), SqlType::UInt8.into());
+        assert!(<HashMap<u8, u8> as Iterable<Simple>>::iter(u8_column, map).is_err());
+
+        // A complex column checks every chunk when the iterator is made.
+        let lo = Block::new().column("?", vec![1_u32, 2]);
+        let hi = Block::new().column("?", vec![3_u32]);
+        let complex = Block::concat(&[lo, hi]);
+        assert!(complex.columns()[0].iter::<u64>().is_err());
+
+        // The right types still iterate.
+        let values: Vec<u8> = u8_column.iter::<u8>().unwrap().copied().collect();
+        assert_eq!(values, [1, 2]);
+        let values: Vec<Option<u64>> = nullable
+            .iter::<Option<u64>>()
+            .unwrap()
+            .map(|v| v.copied())
+            .collect();
+        assert_eq!(values, [Some(1), None]);
     }
 }
