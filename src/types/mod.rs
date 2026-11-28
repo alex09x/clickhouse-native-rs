@@ -9,6 +9,7 @@ use lazy_static::lazy_static;
 use crate::{errors::ServerError, types::column::datetime64::DEFAULT_TZ};
 
 pub use self::{
+    bfloat16::BFloat16,
     block::{Block, Compression, RCons, RNil, Row, RowBuilder, Rows},
     column::{Column, ColumnType, Complex, Simple},
     decimal::Decimal,
@@ -49,6 +50,7 @@ mod date_converter;
 mod query;
 pub(crate) mod query_result;
 
+mod bfloat16;
 mod decimal;
 mod decimal256;
 mod enums;
@@ -223,6 +225,7 @@ has_sql_type! {
     String: SqlType::String,
     f32: SqlType::Float32,
     f64: SqlType::Float64,
+    BFloat16: SqlType::BFloat16,
     NaiveDate: SqlType::Date,
     DateTime<Tz>: SqlType::DateTime(DateTimeType::DateTime32)
 }
@@ -336,6 +339,7 @@ pub enum SqlType {
     FixedString(usize),
     Float32,
     Float64,
+    BFloat16,
     Date,
     Date32,
     /// Seconds, negative and past 24 hours too.
@@ -437,6 +441,7 @@ impl SqlType {
             SqlType::LowCardinality(inner) => format!("LowCardinality({})", inner).into(),
             SqlType::Float32 => "Float32".into(),
             SqlType::Float64 => "Float64".into(),
+            SqlType::BFloat16 => "BFloat16".into(),
             SqlType::Date => "Date".into(),
             SqlType::Date32 => "Date32".into(),
             SqlType::Time => "Time".into(),

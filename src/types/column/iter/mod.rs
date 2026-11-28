@@ -23,7 +23,7 @@ use crate::{
         },
         date_converter::days_to_date,
         decimal::NoBits,
-        Column, ColumnType, Complex, Decimal, Int256, Simple, SqlType, UInt256,
+        BFloat16, Column, ColumnType, Complex, Decimal, Int256, Simple, SqlType, UInt256,
     },
 };
 
@@ -85,7 +85,9 @@ simple_num_iterable! {
     u128: UInt128,
 
     Int256: Int256,
-    UInt256: UInt256
+    UInt256: UInt256,
+
+    BFloat16: BFloat16
 }
 
 macro_rules! iterator {

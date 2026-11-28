@@ -20,7 +20,8 @@ use crate::types::{
     },
     date_converter::{date_days, days_to_date},
     decimal::{Decimal, NoBits},
-    DateConverter, DateTimeType, Decimal256, Enum16, Enum8, HasSqlType, Int256, SqlType, UInt256,
+    BFloat16, DateConverter, DateTimeType, Decimal256, Enum16, Enum8, HasSqlType, Int256, SqlType,
+    UInt256,
 };
 
 pub(crate) type AppDateTime = DateTime<Tz>;
@@ -48,6 +49,7 @@ pub enum Value {
     String(Arc<Vec<u8>>),
     Float32(f32),
     Float64(f64),
+    BFloat16(BFloat16),
     Date(u16),
     /// Days since 1970-01-01, negative before it.
     Date32(i32),
@@ -103,6 +105,7 @@ impl Hash for Value {
             // 0.0 and -0.0 are equal, so they hash alike.
             Self::Float32(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
             Self::Float64(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
+            Self::BFloat16(f) => (if f32::from(*f) == 0.0 { 0 } else { f.to_bits() }).hash(state),
             Self::Ipv4(bytes) => bytes.hash(state),
             Self::Ipv6(bytes) | Self::Uuid(bytes) => bytes.hash(state),
             Self::Decimal(d) => d.hash(state),
@@ -136,6 +139,7 @@ impl PartialEq for Value {
             (Value::String(a), Value::String(b)) => *a == *b,
             (Value::Float32(a), Value::Float32(b)) => *a == *b,
             (Value::Float64(a), Value::Float64(b)) => *a == *b,
+            (Value::BFloat16(a), Value::BFloat16(b)) => a == b,
             (Value::Date(a), Value::Date(b)) => *a == *b,
             (Value::Date32(a), Value::Date32(b)) => *a == *b,
             (Value::Time(a), Value::Time(b)) => a == b,
@@ -193,6 +197,7 @@ impl Value {
             SqlType::FixedString(str_len) => Value::String(Arc::new(vec![0_u8; str_len])),
             SqlType::Float32 => Value::Float32(0.0),
             SqlType::Float64 => Value::Float64(0.0),
+            SqlType::BFloat16 => Value::BFloat16(BFloat16::default()),
             SqlType::Date => 0_u16.to_date(*DEFAULT_TZ).into(),
             SqlType::Date32 => Value::Date32(0),
             SqlType::Time => Value::Time(0),
@@ -251,6 +256,7 @@ impl fmt::Display for Value {
             },
             Value::Float32(ref v) => fmt::Display::fmt(v, f),
             Value::Float64(ref v) => fmt::Display::fmt(v, f),
+            Value::BFloat16(ref v) => fmt::Display::fmt(v, f),
             Value::DateTime(u, tz) if f.alternate() => {
                 let time = tz.timestamp_opt(i64::from(*u), 0).unwrap();
                 fmt::Display::fmt(&time, f)
@@ -347,6 +353,7 @@ impl From<Value> for SqlType {
             Value::String(_) => SqlType::String,
             Value::Float32(_) => SqlType::Float32,
             Value::Float64(_) => SqlType::Float64,
+            Value::BFloat16(_) => SqlType::BFloat16,
             Value::Date(_) => SqlType::Date,
             Value::Date32(_) => SqlType::Date32,
             Value::Time(_) => SqlType::Time,
@@ -542,6 +549,7 @@ value_from! {
 
     f32: Float32,
     f64: Float64,
+    BFloat16: BFloat16,
 
     Decimal: Decimal,
     Decimal256: Decimal256,
@@ -565,7 +573,8 @@ value_array_from! {
     Int256: Int256,
 
     f32: Float32,
-    f64: Float64
+    f64: Float64,
+    BFloat16: BFloat16
 }
 
 impl<'a> From<&'a str> for Value {
@@ -672,6 +681,7 @@ from_value! {
     Int256: Int256,
     f32: Float32,
     f64: Float64,
+    BFloat16: BFloat16,
     [u8; 4]: Ipv4
 }
 

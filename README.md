@@ -43,7 +43,7 @@ use clickhouse_native_rs::{Block, Pool};
 
 * Bool
 * UInt8, UInt16, UInt32, UInt64, UInt128, UInt256, Int8, Int16, Int32, Int64, Int128, Int256
-* Float32, Float64
+* Float32, Float64, BFloat16
 * Decimal(P, S) with P up to 76 (Decimal32, Decimal64, Decimal128, Decimal256; from 39
   digits on, values are `types::Decimal256`)
 * String, FixedString(N)

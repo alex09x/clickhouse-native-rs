@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0 — 2026-11-28
+
+- `BFloat16` columns are read and written, also `Nullable` and in arrays, and
+  iterated with `iter::<BFloat16>()` (#32). `types::BFloat16` keeps the 16
+  bits ClickHouse stores, converts from `f32` as ClickHouse does (dropping the
+  lower 16 bits) and to `f32` exactly, and compares and prints as an `f32`.
+
 ## 2.5.0 — 2026-11-28
 
 - `Time` (seconds) and `Time64(N)` (ticks with `N` fraction digits) columns are

@@ -18,7 +18,7 @@ use crate::{
         date_converter::days_to_date,
         decimal::Decimal,
         value::{decode_ipv4, decode_ipv6, AppDate, AppDateTime},
-        DateTimeType, Decimal256, Enum16, Enum8, Int256, SqlType, UInt256, Value,
+        BFloat16, DateTimeType, Decimal256, Enum16, Enum8, Int256, SqlType, UInt256, Value,
     },
 };
 
@@ -45,6 +45,7 @@ pub enum ValueRef<'a> {
     String(&'a [u8]),
     Float32(f32),
     Float64(f64),
+    BFloat16(BFloat16),
     Date(u16),
     /// Days since 1970-01-01, negative before it.
     Date32(i32),
@@ -99,6 +100,7 @@ impl<'a> Hash for ValueRef<'a> {
             // 0.0 and -0.0 are equal, so they hash alike.
             Self::Float32(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
             Self::Float64(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
+            Self::BFloat16(f) => (if f32::from(*f) == 0.0 { 0 } else { f.to_bits() }).hash(state),
             Self::Ipv4(bytes) => bytes.hash(state),
             Self::Ipv6(bytes) | Self::Uuid(bytes) => bytes.hash(state),
             Self::Decimal(d) => d.hash(state),
@@ -131,6 +133,7 @@ impl<'a> PartialEq for ValueRef<'a> {
             (ValueRef::String(a), ValueRef::String(b)) => *a == *b,
             (ValueRef::Float32(a), ValueRef::Float32(b)) => *a == *b,
             (ValueRef::Float64(a), ValueRef::Float64(b)) => *a == *b,
+            (ValueRef::BFloat16(a), ValueRef::BFloat16(b)) => a == b,
             (ValueRef::Date(a), ValueRef::Date(b)) => *a == *b,
             (ValueRef::Date32(a), ValueRef::Date32(b)) => *a == *b,
             (ValueRef::Time(a), ValueRef::Time(b)) => a == b,
@@ -195,6 +198,7 @@ impl<'a> fmt::Display for ValueRef<'a> {
             },
             ValueRef::Float32(v) => fmt::Display::fmt(v, f),
             ValueRef::Float64(v) => fmt::Display::fmt(v, f),
+            ValueRef::BFloat16(v) => fmt::Display::fmt(v, f),
             ValueRef::Date(v) if f.alternate() => {
                 let date = NaiveDate::from_ymd_opt(1970, 1, 1)
                     .map(|unix_epoch| unix_epoch + Duration::days((*v).into()))
@@ -287,6 +291,7 @@ impl<'a> From<ValueRef<'a>> for SqlType {
             ValueRef::String(_) => SqlType::String,
             ValueRef::Float32(_) => SqlType::Float32,
             ValueRef::Float64(_) => SqlType::Float64,
+            ValueRef::BFloat16(_) => SqlType::BFloat16,
             ValueRef::Date(_) => SqlType::Date,
             ValueRef::Date32(_) => SqlType::Date32,
             ValueRef::Time(_) => SqlType::Time,
@@ -367,6 +372,7 @@ impl<'a> From<ValueRef<'a>> for Value {
             ValueRef::String(v) => Value::String(Arc::new(v.into())),
             ValueRef::Float32(v) => Value::Float32(v),
             ValueRef::Float64(v) => Value::Float64(v),
+            ValueRef::BFloat16(v) => Value::BFloat16(v),
             ValueRef::Date(v) => Value::Date(v),
             ValueRef::Date32(v) => Value::Date32(v),
             ValueRef::Time(v) => Value::Time(v),
@@ -451,7 +457,8 @@ from_number! {
     i128: Int128,
 
     f32: Float32,
-    f64: Float64
+    f64: Float64,
+    BFloat16: BFloat16
 }
 
 macro_rules! from_wide_number {
@@ -500,6 +507,7 @@ impl<'a> From<&'a Value> for ValueRef<'a> {
             Value::String(v) => ValueRef::String(v),
             Value::Float32(v) => ValueRef::Float32(*v),
             Value::Float64(v) => ValueRef::Float64(*v),
+            Value::BFloat16(v) => ValueRef::BFloat16(*v),
             Value::Date(v) => ValueRef::Date(*v),
             Value::Date32(v) => ValueRef::Date32(*v),
             Value::Time(v) => ValueRef::Time(*v),
@@ -628,7 +636,8 @@ value_from! {
     i128: Int128,
 
     f32: Float32,
-    f64: Float64
+    f64: Float64,
+    BFloat16: BFloat16
 }
 
 #[cfg(test)]

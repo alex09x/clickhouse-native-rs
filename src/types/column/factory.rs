@@ -35,7 +35,7 @@ use crate::{
             ArcColumnWrapper, BoxColumnWrapper, ColumnWrapper,
         },
         decimal::NoBits,
-        DateTimeType, Int256, SimpleAggFunc, UInt256,
+        BFloat16, DateTimeType, Int256, SimpleAggFunc, UInt256,
     },
     SqlType,
 };
@@ -80,6 +80,7 @@ impl dyn ColumnData {
             "Int256" => W::wrap(VectorColumnData::<Int256>::load(reader, size)?),
             "Float32" | "Float" => W::wrap(VectorColumnData::<f32>::load(reader, size)?),
             "Float64" | "Double" => W::wrap(VectorColumnData::<f64>::load(reader, size)?),
+            "BFloat16" => W::wrap(VectorColumnData::<BFloat16>::load(reader, size)?),
             "String" | "Char" | "Varchar" | "Text" | "TinyText" | "MediumText" | "LongText" | "Blob" | "TinyBlob" | "MediumBlob" | "LongBlob" => W::wrap(StringColumnData::load(reader, size)?),
             "Date" => W::wrap(DateColumnData::<u16>::load(reader, size, tz)?),
             "Date32" => W::wrap(DateColumnData::<i32>::load_date32(reader, size, tz)?),
@@ -166,6 +167,7 @@ impl dyn ColumnData {
             }
             SqlType::Float32 => W::wrap(VectorColumnData::<f32>::with_capacity(capacity)),
             SqlType::Float64 => W::wrap(VectorColumnData::<f64>::with_capacity(capacity)),
+            SqlType::BFloat16 => W::wrap(VectorColumnData::<BFloat16>::with_capacity(capacity)),
 
             SqlType::Ipv4 => W::wrap(IpColumnData::<Ipv4>::with_capacity(capacity)),
             SqlType::Ipv6 => W::wrap(IpColumnData::<Ipv6>::with_capacity(capacity)),
