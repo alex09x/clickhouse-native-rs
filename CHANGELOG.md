@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.5.0 — 2026-11-28
+
+- `Time` (seconds) and `Time64(N)` (ticks with `N` fraction digits) columns are
+  read and written, also `Nullable` and in arrays, into and from
+  `chrono::Duration`: negative and past 24 hours as the server allows them
+  (#31). Inserted durations make a `Time64(9)` column, which goes into
+  `Time` and `Time64(N)` columns of the table when every value converts
+  without losing a digit; a value that does not is an error ("does not
+  fit"), also from `Block::push`. Plain durations go into `Nullable` time columns too. `Value::Time` and `Value::Time64` print as
+  the server does (`-12:34:56`, `100:00:00.123456`).
+  Durations past the 292 years of nanoseconds are kept in whole seconds
+  (`Time64(0)`) instead of panicking; arrays of `LowCardinality(Time)` read
+  into `Vec<Duration>`.
+
 ## 2.4.0 — 2026-11-28
 
 - `Decimal256(S)` and `Decimal(P, S)` with a precision from 39 to 76 are read

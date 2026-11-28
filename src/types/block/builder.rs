@@ -171,7 +171,9 @@ fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Res
             }));
         }
     }
-    if !may_hold_decimal(value) && !matches!(value, Value::Date32(_)) {
+    if !may_hold_decimal(value)
+        && !matches!(value, Value::Date32(_) | Value::Time(_) | Value::Time64(..))
+    {
         return Ok(());
     }
     let sql_type = match key.get_index(&block.columns) {

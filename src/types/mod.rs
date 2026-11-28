@@ -338,6 +338,10 @@ pub enum SqlType {
     Float64,
     Date,
     Date32,
+    /// Seconds, negative and past 24 hours too.
+    Time,
+    /// Ticks with this many fraction digits.
+    Time64(u32),
     DateTime(DateTimeType),
     Ipv4,
     Ipv6,
@@ -435,6 +439,8 @@ impl SqlType {
             SqlType::Float64 => "Float64".into(),
             SqlType::Date => "Date".into(),
             SqlType::Date32 => "Date32".into(),
+            SqlType::Time => "Time".into(),
+            SqlType::Time64(precision) => format!("Time64({precision})").into(),
             SqlType::DateTime(DateTimeType::DateTime64(precision, tz)) => {
                 format!("DateTime64({precision}, '{tz:?}')").into()
             }

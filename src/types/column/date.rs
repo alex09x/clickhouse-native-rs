@@ -9,6 +9,7 @@ use crate::{
     binary::{Encoder, ReadEx},
     errors::{DriverError, Error, Result},
     types::{
+        column::time::time_fits,
         column::{
             array::ArrayColumnData,
             column_data::{ArcColumnData, BoxColumnData, ColumnData, LowCardinalityAccessor},
@@ -111,10 +112,10 @@ impl DateColumnData<i32> {
     }
 }
 
-/// Whether a column of `sql_type` can hold a date.
+/// Whether a column of `sql_type` can hold a date or a time.
 pub(crate) fn has_date(sql_type: &SqlType) -> bool {
     match sql_type {
-        SqlType::Date | SqlType::Date32 => true,
+        SqlType::Date | SqlType::Date32 | SqlType::Time | SqlType::Time64(_) => true,
         SqlType::Nullable(inner)
         | SqlType::Array(inner)
         | SqlType::LowCardinality(inner)
@@ -125,14 +126,16 @@ pub(crate) fn has_date(sql_type: &SqlType) -> bool {
     }
 }
 
-/// Whether the dates in a `value` pushed into a column of `sql_type` can be
-/// stored there: a Date32 day fits a Date column only within its range, and
-/// a Date32 column only when chrono can hold it; also inside `Nullable`,
+/// Whether the dates and times in a `value` pushed into a column of
+/// `sql_type` can be stored there: a Date32 day fits a Date column only within
+/// its range, and a Date32 column only when chrono can hold it; a time fits
+/// a Time or Time64 column when it converts without a loss; also inside `Nullable`,
 /// `Array`, `Map`, `Tuple`, `LowCardinality` and `SimpleAggregateFunction`.
 pub(crate) fn dates_fit(sql_type: &SqlType, value: &Value) -> bool {
     match (sql_type, value) {
         (SqlType::Date, Value::Date32(days)) => u16::try_from(*days).is_ok(),
         (SqlType::Date32, Value::Date32(days)) => days_to_date(i64::from(*days)).is_some(),
+        (SqlType::Time | SqlType::Time64(_), value) => time_fits(sql_type, value),
         (SqlType::Nullable(_), Value::Nullable(Either::Left(_))) => true,
         (SqlType::Nullable(inner), Value::Nullable(Either::Right(value))) => {
             dates_fit(inner, value)
