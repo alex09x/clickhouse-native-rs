@@ -4,27 +4,19 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-static FACTORS10: &[i64] = &[
-    1,
-    10,
-    100,
-    1000,
-    10000,
-    100_000,
-    1_000_000,
-    10_000_000,
-    100_000_000,
-    1_000_000_000,
-    10_000_000_000,
-    100_000_000_000,
-    1_000_000_000_000,
-    10_000_000_000_000,
-    100_000_000_000_000,
-    1_000_000_000_000_000,
-    10_000_000_000_000_000,
-    100_000_000_000_000_000,
-    1_000_000_000_000_000_000,
-];
+/// Powers of ten up to 10^38, the largest a Decimal128 needs.
+static FACTORS10: [i128; 39] = {
+    let mut factors = [1_i128; 39];
+    let mut i = 1;
+    while i < factors.len() {
+        factors[i] = factors[i - 1] * 10;
+        i += 1;
+    }
+    factors
+};
+
+/// The largest precision of a Decimal128.
+const MAX_PRECISION: u8 = 38;
 
 pub trait Base {
     fn scale(self, scale: i64) -> i64;
@@ -38,25 +30,24 @@ pub trait InternalResult {
 pub(crate) enum NoBits {
     N32,
     N64,
+    N128,
 }
 
 /// Provides arbitrary-precision floating point decimal.
 #[derive(Clone)]
 pub struct Decimal {
-    pub(crate) underlying: i64,
-    pub(crate) nobits: NoBits, // its domain is {32, 64}
+    /// `value * 10^scale`, an `i128` kept as its native-order bytes: an `i128`
+    /// field would make `Decimal`, and every `ValueRef`, 16-byte aligned and
+    /// half as large again.
+    underlying: [u8; 16],
+    pub(crate) nobits: NoBits, // its domain is {32, 64, 128}
     pub(crate) precision: u8,
     pub(crate) scale: u8,
 }
 
 impl Default for Decimal {
     fn default() -> Self {
-        Decimal {
-            underlying: 0,
-            precision: 9,
-            scale: 4,
-            nobits: NoBits::N32,
-        }
+        Decimal::from_raw(0, 9, 4, NoBits::N32)
     }
 }
 
@@ -114,39 +105,52 @@ impl NoBits {
             Some(NoBits::N32)
         } else if precision <= 18 {
             Some(NoBits::N64)
+        } else if precision <= MAX_PRECISION {
+            Some(NoBits::N128)
         } else {
             None
+        }
+    }
+
+    /// Whether `value` fits the integer storage of this width.
+    pub(crate) fn holds(self, value: i128) -> bool {
+        match self {
+            NoBits::N32 => i32::try_from(value).is_ok(),
+            NoBits::N64 => i64::try_from(value).is_ok(),
+            NoBits::N128 => true,
         }
     }
 }
 
 impl PartialEq for Decimal {
     fn eq(&self, other: &Self) -> bool {
-        match self.scale.cmp(&other.scale) {
-            Ordering::Less => {
-                let delta = other.scale() - self.scale();
-                let underlying = self.underlying * FACTORS10[delta];
-                other.underlying == underlying
-            }
-            Ordering::Equal => self.underlying == other.underlying,
-            Ordering::Greater => {
-                let delta = self.scale() - other.scale();
-                let underlying = other.underlying * FACTORS10[delta];
-                self.underlying == underlying
-            }
-        }
+        // Scaled to the same number of fraction digits; a value that cannot
+        // be scaled without overflow differs from every value that can.
+        let (fine, coarse) = match self.scale.cmp(&other.scale) {
+            Ordering::Equal => return self.underlying == other.underlying,
+            Ordering::Less => (other, self),
+            Ordering::Greater => (self, other),
+        };
+        let delta = fine.scale() - coarse.scale();
+        coarse
+            .internal128()
+            .checked_mul(FACTORS10[delta])
+            .is_some_and(|scaled| scaled == fine.internal128())
     }
 }
 
 fn decimal2str(decimal: &Decimal) -> String {
-    let mut r = format!("{}", decimal.underlying);
-    while r.len() < decimal.scale() {
+    let underlying = decimal.internal128();
+    let mut r = underlying.unsigned_abs().to_string();
+    while r.len() <= decimal.scale() {
         r.insert(0, '0');
     }
-    let pos = r.len() - decimal.scale();
-    r.insert(pos, '.');
-    if r.starts_with('.') {
-        r.insert(0, '0');
+    if decimal.scale() > 0 {
+        let pos = r.len() - decimal.scale();
+        r.insert(pos, '.');
+    }
+    if underlying < 0 {
+        r.insert(0, '-');
     }
     r
 }
@@ -165,17 +169,27 @@ impl fmt::Debug for Decimal {
 
 impl From<Decimal> for f32 {
     fn from(value: Decimal) -> Self {
-        value.underlying as f32 / FACTORS10[value.scale()] as f32
+        value.internal128() as f32 / FACTORS10[value.scale()] as f32
     }
 }
 
 impl From<Decimal> for f64 {
     fn from(value: Decimal) -> Self {
-        value.underlying as f64 / FACTORS10[value.scale()] as f64
+        value.internal128() as f64 / FACTORS10[value.scale()] as f64
     }
 }
 
 impl Decimal {
+    #[inline(always)]
+    pub(crate) fn from_raw(underlying: i128, precision: u8, scale: u8, nobits: NoBits) -> Self {
+        Decimal {
+            underlying: underlying.to_ne_bytes(),
+            nobits,
+            precision,
+            scale,
+        }
+    }
+
     /// Method of creating a Decimal.
     pub fn new(underlying: i64, scale: u8) -> Decimal {
         let precision = 18;
@@ -183,12 +197,32 @@ impl Decimal {
             panic!("scale can't be greater than 18");
         }
 
-        Decimal {
-            underlying,
-            precision,
-            scale,
-            nobits: NoBits::N64,
+        Decimal::from_raw(i128::from(underlying), precision, scale, NoBits::N64)
+    }
+
+    /// Creates a Decimal128 (precision 38) from its internal representation:
+    /// the value is `underlying / 10^scale`.
+    ///
+    /// ```rust
+    /// # use clickhouse_native_rs::types::Decimal;
+    /// let d = Decimal::new128(-12_345_678_901_234_567_890_123_456_789, 9);
+    /// assert_eq!(d.to_string(), "-12345678901234567890.123456789");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `scale` is greater than 38 or `underlying` has more than 38
+    /// digits, as [`Decimal::new`] panics on a scale greater than 18.
+    pub fn new128(underlying: i128, scale: u8) -> Decimal {
+        if scale > MAX_PRECISION {
+            panic!("scale can't be greater than {MAX_PRECISION}");
         }
+        let limit = FACTORS10[usize::from(MAX_PRECISION)];
+        if underlying.unsigned_abs() >= limit.unsigned_abs() {
+            panic!("{underlying} has more than {MAX_PRECISION} digits");
+        }
+
+        Decimal::from_raw(underlying, MAX_PRECISION, scale, NoBits::N128)
     }
 
     pub fn of<B: Base>(source: B, scale: u8) -> Decimal {
@@ -197,17 +231,12 @@ impl Decimal {
             panic!("scale can't be greater than 18");
         }
 
-        let underlying = source.scale(FACTORS10[scale as usize]);
+        let underlying = i128::from(source.scale(FACTORS10[scale as usize] as i64));
         if underlying > FACTORS10[precision as usize] {
             panic!("{} > {}", underlying, FACTORS10[precision as usize]);
         }
 
-        Decimal {
-            underlying,
-            precision,
-            scale,
-            nobits: NoBits::N64,
-        }
+        Decimal::from_raw(underlying, precision, scale, NoBits::N64)
     }
 
     /// Get the internal representation of decimal as [`i32`] or [`i64`].
@@ -231,9 +260,19 @@ impl Decimal {
     /// # });
     /// # ret.unwrap()
     /// ```
+    ///
+    /// A Decimal128 value outside the range of `i64` is truncated; use
+    /// [`Decimal::internal128`] for those.
     #[inline(always)]
     pub fn internal<I: InternalResult>(&self) -> I {
-        InternalResult::get(self.underlying)
+        InternalResult::get(self.internal128() as i64)
+    }
+
+    /// The internal representation of the decimal, `value * 10^scale`, for
+    /// every precision up to Decimal128.
+    #[inline(always)]
+    pub fn internal128(&self) -> i128 {
+        i128::from_ne_bytes(self.underlying)
     }
 
     /// Determines how many decimal digits fraction can have.
@@ -241,25 +280,45 @@ impl Decimal {
         self.scale as usize
     }
 
+    /// The internal value at `scale`, or `None` when it overflows an `i128`.
+    /// Extra fraction digits are cut off, as in [`Decimal::set_scale`].
+    pub(crate) fn rescaled(&self, scale: u8) -> Option<i128> {
+        // Scales come from parsed types and from `Value`s callers build, so
+        // they are not trusted to be at most 38.
+        match scale.cmp(&self.scale) {
+            Ordering::Less => {
+                Some(self.internal128() / *FACTORS10.get(self.scale() - scale as usize)?)
+            }
+            Ordering::Equal => Some(self.internal128()),
+            Ordering::Greater => self
+                .internal128()
+                .checked_mul(*FACTORS10.get(scale as usize - self.scale())?),
+        }
+    }
+
+    /// The internal value at `scale`, or `None` when it has more than
+    /// `precision` digits there. A value of `precision` digits fits the
+    /// storage of `NoBits::from_precision(precision)`.
+    pub(crate) fn rescaled_within(&self, precision: u8, scale: u8) -> Option<i128> {
+        let value = self.rescaled(scale)?;
+        let limit = *FACTORS10.get(usize::from(precision))?;
+        (value.unsigned_abs() < limit.unsigned_abs()).then_some(value)
+    }
+
     pub(crate) fn set_scale(self, scale: u8) -> Self {
         let underlying = match scale.cmp(&self.scale) {
             Ordering::Less => {
                 let delta = self.scale() - scale as usize;
-                self.underlying / FACTORS10[delta]
+                self.internal128() / FACTORS10[delta]
             }
             Ordering::Equal => return self,
             Ordering::Greater => {
                 let delta = scale as usize - self.scale();
-                self.underlying * FACTORS10[delta]
+                self.internal128() * FACTORS10[delta]
             }
         };
 
-        Decimal {
-            underlying,
-            precision: self.precision,
-            scale,
-            nobits: self.nobits,
-        }
+        Decimal::from_raw(underlying, self.precision, scale, self.nobits)
     }
 }
 
@@ -291,6 +350,75 @@ mod test {
 
         assert_eq!(Decimal::of(2.0_f64, 2), Decimal::of(2.0_f64, 4));
         assert_ne!(Decimal::of(3.0_f64, 2), Decimal::of(2.0_f64, 4));
+    }
+
+    #[test]
+    fn test_decimal128() {
+        let largest = FACTORS10[38] - 1;
+        let big = Decimal::new128(-largest, 10);
+        assert_eq!(big.to_string(), "-9999999999999999999999999999.9999999999");
+        assert_eq!(big.internal128(), -largest);
+        assert_eq!(Decimal::new128(-5, 2).to_string(), "-0.05");
+        assert_eq!(Decimal::new128(7, 0).to_string(), "7");
+        assert_eq!(Decimal::new128(2, 1), Decimal::of(0.2_f64, 1));
+        // Scaling by ten overflows; such values are simply unequal.
+        let raw_max = Decimal::from_raw(i128::MAX, 38, 0, NoBits::N128);
+        assert_eq!(raw_max.to_string(), i128::MAX.to_string());
+        assert_ne!(raw_max, Decimal::new128(1, 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "more than 38 digits")]
+    fn test_new128_rejects_39_digits() {
+        Decimal::new128(FACTORS10[38], 0);
+    }
+
+    #[test]
+    fn test_rescaled() {
+        let d = Decimal::new(12345, 2); // 123.45
+        assert_eq!(d.rescaled(4), Some(1_234_500));
+        assert_eq!(d.rescaled(1), Some(1234));
+        assert_eq!(Decimal::new128(FACTORS10[37], 0).rescaled(2), None);
+        assert_eq!(d.rescaled(255), None);
+        assert_eq!(
+            Decimal::from_raw(1, 38, 255, NoBits::N128).rescaled(0),
+            None
+        );
+
+        assert_eq!(d.rescaled_within(9, 4), Some(1_234_500));
+        assert_eq!(d.rescaled_within(4, 1), Some(1234));
+        assert_eq!(d.rescaled_within(3, 1), None);
+        assert_eq!(Decimal::new(999, 0).rescaled_within(3, 0), Some(999));
+        assert_eq!(Decimal::new(-1000, 0).rescaled_within(3, 0), None);
+        assert_eq!(Decimal::new(-5, 0).rescaled_within(9, 9), None);
+        let wide = Decimal::new128(1 << 64, 0);
+        assert_eq!(wide.rescaled_within(18, 0), None);
+        assert_eq!(wide.rescaled_within(38, 0), Some(1 << 64));
+        // 10^36 with two more fraction digits has 39 digits.
+        assert_eq!(
+            Decimal::new128(FACTORS10[36], 0).rescaled_within(38, 2),
+            None
+        );
+        assert_eq!(
+            Decimal::new128(FACTORS10[36] - 1, 0).rescaled_within(38, 2),
+            Some((FACTORS10[36] - 1) * 100)
+        );
+    }
+
+    #[test]
+    fn test_holds() {
+        assert!(NoBits::N32.holds(i128::from(i32::MIN)));
+        assert!(!NoBits::N32.holds(i128::from(i32::MAX) + 1));
+        assert!(NoBits::N64.holds(i128::from(i64::MAX)));
+        assert!(!NoBits::N64.holds(1 << 64));
+        assert!(NoBits::N128.holds(i128::MIN));
+    }
+
+    #[test]
+    fn test_negative_display() {
+        assert_eq!(Decimal::new(-5, 2).to_string(), "-0.05");
+        assert_eq!(Decimal::new(-1234, 2).to_string(), "-12.34");
+        assert_eq!(Decimal::new(0, 3).to_string(), "0.000");
     }
 
     #[test]
@@ -328,7 +456,7 @@ mod test {
         let b = a.set_scale(2);
 
         assert_eq!(2, b.scale);
-        assert_eq!(1200, b.underlying);
+        assert_eq!(1200, b.internal128());
     }
 
     #[test]
@@ -337,7 +465,7 @@ mod test {
         let b = a.set_scale(4);
 
         assert_eq!(4, b.scale);
-        assert_eq!(120_000, b.underlying);
+        assert_eq!(120_000, b.internal128());
     }
 
     #[test]

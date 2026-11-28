@@ -182,6 +182,7 @@ impl dyn ColumnData {
                 let inner_type = match nobits {
                     NoBits::N32 => SqlType::Int32,
                     NoBits::N64 => SqlType::Int64,
+                    NoBits::N128 => SqlType::Int128,
                 };
 
                 W::wrap(DecimalColumnData {
@@ -344,6 +345,9 @@ fn parse_decimal(source: &str) -> Option<(u8, u8, NoBits)> {
                 b"Decimal64" => {
                     nobits = Some(NoBits::N64);
                 }
+                b"Decimal128" => {
+                    nobits = Some(NoBits::N128);
+                }
                 _ => return None,
             }
             params_indexes.0 = Some(idx);
@@ -353,8 +357,9 @@ fn parse_decimal(source: &str) -> Option<(u8, u8, NoBits)> {
         }
     }
 
+    // The parameters end the type name.
     let params_indexes = match params_indexes {
-        (Some(start), Some(end)) => (start, end),
+        (Some(start), Some(end)) if end == source.len() - 1 => (start, end),
         _ => return None,
     };
 
@@ -391,8 +396,9 @@ fn parse_decimal(source: &str) -> Option<(u8, u8, NoBits)> {
             let precision = match bits {
                 NoBits::N32 => 9,
                 NoBits::N64 => 18,
+                NoBits::N128 => 38,
             };
-            Some((precision, scale, bits))
+            (scale <= precision).then_some((precision, scale, bits))
         }
         _ => None,
     }
@@ -563,7 +569,25 @@ mod test {
     fn test_parse_decimal() {
         assert_eq!(parse_decimal("Decimal(9, 4)"), Some((9, 4, NoBits::N32)));
         assert_eq!(parse_decimal("Decimal(10, 4)"), Some((10, 4, NoBits::N64)));
-        assert_eq!(parse_decimal("Decimal(20, 4)"), None);
+        assert_eq!(parse_decimal("Decimal(20, 4)"), Some((20, 4, NoBits::N128)));
+        assert_eq!(
+            parse_decimal("Decimal(38, 38)"),
+            Some((38, 38, NoBits::N128))
+        );
+        assert_eq!(
+            parse_decimal("Decimal128(10)"),
+            Some((38, 10, NoBits::N128))
+        );
+        assert_eq!(
+            parse_decimal("Decimal128(38)"),
+            Some((38, 38, NoBits::N128))
+        );
+        assert_eq!(parse_decimal("Decimal128(39)"), None);
+        assert_eq!(parse_decimal("Decimal128)("), None);
+        assert_eq!(parse_decimal("Decimal128(10"), None);
+        assert_eq!(parse_decimal("Decimal128(10)junk"), None);
+        assert_eq!(parse_decimal("Decimal64(19)"), None);
+        assert_eq!(parse_decimal("Decimal(39, 4)"), None);
         assert_eq!(parse_decimal("Decimal(2000, 4)"), None);
         assert_eq!(parse_decimal("Decimal(3, 4)"), None);
         assert_eq!(parse_decimal("Decimal(20, -4)"), None);

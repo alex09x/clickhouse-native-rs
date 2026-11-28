@@ -7,14 +7,34 @@ use crate::{
     errors::{Error, FromSqlError, Result},
     types::{
         block::ColumnIdx,
-        column::{datetime64::DEFAULT_TZ, ArcColumnWrapper, ColumnData},
-        Column, ColumnType, Value,
+        column::{
+            datetime64::DEFAULT_TZ,
+            decimal::{check_decimal_push, may_hold_decimal},
+            ArcColumnWrapper, ColumnData,
+        },
+        Column, ColumnType, SqlType, Value,
     },
     Block,
 };
 
 pub trait RowBuilder {
     fn apply<K: ColumnType>(self, block: &mut Block<K>) -> Result<()>;
+
+    /// Checks the values of the row against `block` before any of them is
+    /// pushed, so that a rejected row leaves no partial row.
+    #[doc(hidden)]
+    fn check<K: ColumnType>(&self, _block: &Block<K>) -> Result<()> {
+        Ok(())
+    }
+
+    /// Pushes the values of a row that `check` accepted.
+    #[doc(hidden)]
+    fn apply_checked<K: ColumnType>(self, block: &mut Block<K>) -> Result<()>
+    where
+        Self: Sized,
+    {
+        self.apply(block)
+    }
 }
 
 pub struct RNil;
@@ -62,17 +82,39 @@ impl<T> RowBuilder for RCons<T>
 where
     T: RowBuilder,
 {
-    #[inline(always)]
     fn apply<K: ColumnType>(self, block: &mut Block<K>) -> Result<()> {
+        self.check(block)?;
+        self.apply_checked(block)
+    }
+
+    fn check<K: ColumnType>(&self, block: &Block<K>) -> Result<()> {
+        check_param(&self.key, &self.value, block)?;
+        self.tail.check(block)
+    }
+
+    #[inline(always)]
+    fn apply_checked<K: ColumnType>(self, block: &mut Block<K>) -> Result<()> {
         put_param(self.key, self.value, block)?;
-        self.tail.apply(block)
+        self.tail.apply_checked(block)
     }
 }
 
 impl RowBuilder for Vec<(String, Value)> {
     fn apply<K: ColumnType>(self, block: &mut Block<K>) -> Result<()> {
+        self.check(block)?;
+        self.apply_checked(block)
+    }
+
+    fn apply_checked<K: ColumnType>(self, block: &mut Block<K>) -> Result<()> {
         for (k, v) in self {
             put_param(k.into(), v, block)?;
+        }
+        Ok(())
+    }
+
+    fn check<K: ColumnType>(&self, block: &Block<K>) -> Result<()> {
+        for (k, v) in self {
+            check_param(k, v, block)?;
         }
         Ok(())
     }
@@ -112,6 +154,19 @@ fn put_param<K: ColumnType>(
 
     block.columns[col_index].push(value);
     Ok(())
+}
+
+/// Checks a value against the column it goes to: an existing one, or the one
+/// `put_param` makes from the value.
+fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Result<()> {
+    if !may_hold_decimal(value) {
+        return Ok(());
+    }
+    let sql_type = match key.get_index(&block.columns) {
+        Ok(col_index) => block.columns[col_index].sql_type(),
+        Err(_) => SqlType::from(value.clone()),
+    };
+    check_decimal_push(key, &sql_type, value)
 }
 
 fn extract_timezone(value: &Value) -> Tz {

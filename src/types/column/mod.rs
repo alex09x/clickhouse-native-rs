@@ -13,7 +13,7 @@ use crate::{
     types::{
         column::{
             column_data::ArcColumnData,
-            decimal::{DecimalAdapter, NullableDecimalAdapter},
+            decimal::{check_decimal_cast, DecimalAdapter, NullableDecimalAdapter},
             enums::{Enum16Adapter, Enum8Adapter, NullableEnum16Adapter, NullableEnum8Adapter},
             fixed_string::{FixedStringAdapter, NullableFixedStringAdapter},
             ip::{IpColumnData, Ipv4, Ipv6},
@@ -38,7 +38,7 @@ mod column_data;
 mod concat;
 mod date;
 pub(crate) mod datetime64;
-mod decimal;
+pub(crate) mod decimal;
 mod enums;
 mod factory;
 pub(crate) mod fixed_string;
@@ -328,6 +328,7 @@ impl<K: ColumnType> Column<K> {
             (SqlType::Decimal(dst_p, dst_s), SqlType::Decimal(_, _)) => {
                 let name = self.name().to_owned();
                 let nobits = NoBits::from_precision(dst_p).unwrap();
+                check_decimal_cast(&self, &dst_type, dst_p, dst_s)?;
                 let adapter = DecimalAdapter {
                     column: self,
                     precision: dst_p,
@@ -402,6 +403,7 @@ impl<K: ColumnType> Column<K> {
             ) => {
                 let name = self.name().to_owned();
                 let nobits = NoBits::from_precision(*dst_p).unwrap();
+                check_decimal_cast(&self, &dst_type, *dst_p, *dst_s)?;
                 let adapter = NullableDecimalAdapter {
                     column: self,
                     precision: *dst_p,

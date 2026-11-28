@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.9.0 — 2026-11-28
+
+- `Decimal128(S)` and `Decimal(P, S)` with a precision from 19 to 38 are read
+  and written, plain and `Nullable`, and through `iter::<Decimal>()`; they
+  failed as an unsupported type before (#22). `Decimal::new128` creates such a
+  value from an `i128`, and `Decimal::internal128` returns it; `internal()`
+  still returns `i32` or `i64`. `Decimal` values of a smaller precision can
+  be inserted into a Decimal128 column.
+- Inserting decimals into a column of another decimal type is an error
+  ("does not fit into Decimal(18, 0)") when a value has more digits than
+  that type's precision once brought to its scale, instead of a wrapped or
+  truncated value.
+- A decimal pushed into a `Block` row is brought to the column's scale (`0.5`
+  into a column of scale 2 is `0.50`; it was stored as `0.05`). A value that
+  does not fit the column's storage then, also inside `Nullable`, `Array`,
+  `Map` and `SimpleAggregateFunction`, makes `Block::push` reject the whole
+  row with an error instead of panicking halfway through it.
+- `Decimal::new128` panics on a value of more than 38 digits.
+- `Display` of a `Decimal` prints negative values between -1 and 0 with their
+  sign (`-0.05` instead of `0.-5`) and a scale of 0 without a trailing dot
+  (`7` instead of `7.`).
+
 ## 1.8.0 — 2026-11-28
 
 - `LowCardinality(Nullable(T))` columns are read and written. Reading them

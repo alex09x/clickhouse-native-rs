@@ -175,12 +175,12 @@ impl Value {
             SqlType::DateTime(_) => 0_u32.to_date(*DEFAULT_TZ).into(),
             SqlType::Nullable(inner) => Value::Nullable(Either::Left(inner)),
             SqlType::Array(inner) => Value::Array(inner, Arc::new(Vec::default())),
-            SqlType::Decimal(precision, scale) => Value::Decimal(Decimal {
-                underlying: 0,
+            SqlType::Decimal(precision, scale) => Value::Decimal(Decimal::from_raw(
+                0,
                 precision,
                 scale,
-                nobits: NoBits::N64,
-            }),
+                NoBits::from_precision(precision).unwrap_or(NoBits::N128),
+            )),
             SqlType::Ipv4 => Value::Ipv4([0_u8; 4]),
             SqlType::Ipv6 => Value::Ipv6([0_u8; 16]),
             SqlType::Uuid => Value::Uuid([0_u8; 16]),
