@@ -72,7 +72,7 @@ where
 {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
         let fake: Vec<T> = Vec::with_capacity(source.len());
-        let inner = Vec::column_from::<ArcColumnWrapper>(fake);
+        let inner = ColumnFrom::column_from::<ArcColumnWrapper>(fake);
 
         let mut data = NullableColumnData {
             inner,
@@ -103,7 +103,7 @@ where
 {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
         let fake: Vec<T> = Vec::with_capacity(source.len());
-        let inner = Vec::column_from::<ArcColumnWrapper>(fake);
+        let inner = ColumnFrom::column_from::<ArcColumnWrapper>(fake);
         let sql_type = inner.sql_type();
 
         let mut data = ArrayColumnData {

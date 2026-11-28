@@ -21,7 +21,9 @@
 //! * Date, DateTime, DateTime64
 //! * IPv4, IPv6, UUID
 //! * Enum8, Enum16
-//! * Nullable(T), Array(T), LowCardinality(T), Map(K, V)
+//! * Nullable(T), Array(T), LowCardinality(T), Map(K, V), Tuple(T1, T2, ...) and named tuples
+//! * Point, Ring, LineString, MultiLineString, Polygon, MultiPolygon, MultiPoint, read as
+//!   their tuple and array forms: `Tuple(Float64, Float64)` for a point
 //! * SimpleAggregateFunction(F, T)
 //!
 //! ### Connection URL

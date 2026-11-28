@@ -190,6 +190,10 @@ fn misfit<'a>(sql_type: &SqlType, value: &'a Value) -> Option<&'a Decimal> {
             .iter()
             .find_map(|(key, value)| misfit(keys, key).or_else(|| misfit(values, value))),
         (SqlType::SimpleAggregateFunction(_, inner), value) => misfit(inner, value),
+        (SqlType::Tuple(elements), Value::Tuple(values)) => elements
+            .iter()
+            .zip(values.iter())
+            .find_map(|((_, element), value)| misfit(element, value)),
         _ => None,
     }
 }
@@ -202,6 +206,7 @@ fn has_decimal(sql_type: &SqlType) -> bool {
         | SqlType::Array(inner)
         | SqlType::SimpleAggregateFunction(_, inner) => has_decimal(inner),
         SqlType::Map(keys, values) => has_decimal(keys) || has_decimal(values),
+        SqlType::Tuple(elements) => elements.iter().any(|(_, element)| has_decimal(element)),
         _ => false,
     }
 }
@@ -211,7 +216,11 @@ fn has_decimal(sql_type: &SqlType) -> bool {
 pub(crate) fn may_hold_decimal(value: &Value) -> bool {
     matches!(
         value,
-        Value::Decimal(_) | Value::Nullable(Either::Right(_)) | Value::Array(..) | Value::Map(..)
+        Value::Decimal(_)
+            | Value::Nullable(Either::Right(_))
+            | Value::Array(..)
+            | Value::Map(..)
+            | Value::Tuple(..)
     )
 }
 

@@ -1,4 +1,5 @@
 use super::column_data::expect_type;
+use super::column_data::make_mut;
 use std::sync::Arc;
 
 use chrono_tz::Tz;
@@ -73,10 +74,13 @@ impl ColumnData for ArrayColumnData {
                 self.offsets.at(offsets_len - 1) as usize
             };
 
-            let inner_column = Arc::get_mut(&mut self.inner).unwrap();
             self.offsets.push((prev + vs.len()) as u64);
-            for v in vs.iter() {
-                inner_column.push(v.clone());
+            // An empty array leaves the elements, and a clone's shared copy, alone.
+            if !vs.is_empty() {
+                let inner_column = make_mut(&mut self.inner);
+                for v in vs.iter() {
+                    inner_column.push(v.clone());
+                }
             }
         } else {
             panic!("value should be an array")

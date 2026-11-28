@@ -1,4 +1,5 @@
 use super::column_data::expect_type;
+use super::column_data::make_mut;
 use std::sync::Arc;
 
 use crate::{
@@ -54,7 +55,7 @@ impl ColumnData for NullableColumnData {
     }
 
     fn push(&mut self, value: Value) {
-        let inner_column: &mut dyn ColumnData = Arc::get_mut(&mut self.inner).unwrap();
+        let inner_column = make_mut(&mut self.inner);
 
         if let Value::Nullable(e) = value {
             match e {

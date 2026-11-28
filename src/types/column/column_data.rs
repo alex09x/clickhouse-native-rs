@@ -80,6 +80,20 @@ pub trait ColumnData {
     fn get_low_cardinality_accessor(&self) -> Option<&dyn LowCardinalityAccessor> {
         None
     }
+
+    /// The element columns of a tuple column.
+    fn tuple_elements(&self) -> Option<&[ArcColumnData]> {
+        None
+    }
+}
+
+/// The column behind `column`, copied first when it is shared, so that a
+/// push into a cloned block leaves the original alone.
+pub(crate) fn make_mut(column: &mut ArcColumnData) -> &mut (dyn ColumnData + Send + Sync) {
+    if Arc::get_mut(column).is_none() {
+        *column = Arc::from(column.clone_instance());
+    }
+    Arc::get_mut(column).expect("a column that was just copied is not shared")
 }
 
 /// Checks in `get_internal` that the node handing out its storage has the

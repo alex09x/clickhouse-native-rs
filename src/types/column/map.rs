@@ -1,4 +1,5 @@
 use super::column_data::expect_type;
+use super::column_data::make_mut;
 use crate::{
     binary::{Encoder, ReadEx},
     errors::Result,
@@ -79,10 +80,14 @@ impl ColumnData for MapColumnData {
                 self.offsets.at(offsets_len - 1) as usize
             };
 
-            let key_column = Arc::get_mut(&mut self.keys).unwrap();
-            let value_column = Arc::get_mut(&mut self.values).unwrap();
-
             self.offsets.push((prev + vs.len()) as u64);
+            // An empty map leaves the keys and values, and a clone's shared
+            // copies of them, alone.
+            if vs.is_empty() {
+                return;
+            }
+            let key_column = make_mut(&mut self.keys);
+            let value_column = make_mut(&mut self.values);
             for (k, v) in vs.iter() {
                 key_column.push(k.clone());
                 value_column.push(v.clone());
@@ -183,10 +188,10 @@ where
         let fake_keys: Vec<String> = Vec::with_capacity(source.len());
         let fake_values: Vec<V> = Vec::with_capacity(source.len());
 
-        let keys = Vec::column_from::<ArcColumnWrapper>(fake_keys);
+        let keys = ColumnFrom::column_from::<ArcColumnWrapper>(fake_keys);
         let key_type = keys.sql_type();
 
-        let values = Vec::column_from::<ArcColumnWrapper>(fake_values);
+        let values = ColumnFrom::column_from::<ArcColumnWrapper>(fake_values);
         let value_type = values.sql_type();
 
         let mut data = MapColumnData {
@@ -231,10 +236,10 @@ where
         let fake_keys: Vec<K> = Vec::with_capacity(source.len());
         let fake_values: Vec<V> = Vec::with_capacity(source.len());
 
-        let keys = Vec::column_from::<ArcColumnWrapper>(fake_keys);
+        let keys = ColumnFrom::column_from::<ArcColumnWrapper>(fake_keys);
         let key_type = keys.sql_type();
 
-        let values = Vec::column_from::<ArcColumnWrapper>(fake_values);
+        let values = ColumnFrom::column_from::<ArcColumnWrapper>(fake_values);
         let value_type = values.sql_type();
 
         let mut data = MapColumnData {

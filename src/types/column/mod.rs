@@ -53,6 +53,7 @@ mod simple_agg_func;
 mod state_prefix;
 mod string;
 mod string_pool;
+pub(crate) mod tuple;
 mod util;
 
 /// Represents Clickhouse Column
@@ -175,6 +176,13 @@ impl<K: ColumnType> Column<K> {
     /// ```
     pub fn iter<'a, T: Iterable<'a, K>>(&'a self) -> Result<T::Iter> {
         <T as Iterable<'a, K>>::iter(self, self.sql_type())
+    }
+}
+
+impl<K: ColumnType> Column<K> {
+    /// Whether this is a tuple column.
+    pub(crate) fn is_tuple(&self) -> bool {
+        self.data.tuple_elements().is_some()
     }
 }
 
@@ -422,8 +430,8 @@ impl<K: ColumnType> Column<K> {
                 let n = self.len();
                 let mut inner = Vec::with_capacity(n);
                 for i in 0..n {
-                    let source = self.at(i).as_str().unwrap();
-                    let ip: Ipv4Addr = source.parse().unwrap();
+                    let source = self.at(i).as_str()?;
+                    let ip: Ipv4Addr = source.parse().map_err(|_| bad_address(source, "IPv4"))?;
                     let mut buffer = [0_u8; 4];
                     buffer.copy_from_slice(&ip.octets());
                     buffer.reverse();
@@ -447,8 +455,8 @@ impl<K: ColumnType> Column<K> {
                 let n = self.len();
                 let mut inner = Vec::with_capacity(n);
                 for i in 0..n {
-                    let source = self.at(i).as_str().unwrap();
-                    let ip: Ipv6Addr = source.parse().unwrap();
+                    let source = self.at(i).as_str()?;
+                    let ip: Ipv6Addr = source.parse().map_err(|_| bad_address(source, "IPv6"))?;
                     inner.extend(&ip.octets());
                 }
 
@@ -470,6 +478,36 @@ impl<K: ColumnType> Column<K> {
                     data: Arc::new(SimpleAggregateFunctionColumnData {
                         inner: inner_column.data,
                         func,
+                    }),
+                    _marker: marker::PhantomData,
+                })
+            }
+            (SqlType::Tuple(dst_elements), SqlType::Tuple(src_elements))
+                if dst_elements.len() == src_elements.len() =>
+            {
+                // Each element is cast on its own, so that a named tuple takes an
+                // unnamed one and an element meets the same rules as a column.
+                let name = self.name().to_owned();
+                let Some(elements) = self.data.tuple_elements() else {
+                    return Err(Error::FromSql(FromSqlError::InvalidType {
+                        src: src_type.to_string(),
+                        dst: dst_type.to_string(),
+                    }));
+                };
+                let mut columns = Vec::with_capacity(elements.len());
+                for (element, (_, dst)) in elements.iter().zip(&dst_elements) {
+                    let column: Column<K> = Column {
+                        name: name.clone(),
+                        data: element.clone(),
+                        _marker: marker::PhantomData,
+                    };
+                    columns.push(column.cast_to((*dst).clone())?.data);
+                }
+                Ok(Column {
+                    name,
+                    data: Arc::new(tuple::TupleColumnData {
+                        elements: columns,
+                        names: dst_elements.into_iter().map(|(name, _)| name).collect(),
                     }),
                     _marker: marker::PhantomData,
                 })
@@ -526,6 +564,11 @@ impl<K: ColumnType> Column<K> {
         self.data
             .get_internals(data as *mut D as *mut (), level, props, expected)
     }
+}
+
+/// The error for a string that is not an address of the `kind` column.
+fn bad_address(source: &str, kind: &str) -> Error {
+    Error::Other(format!("`{source}` is not an {kind} address").into())
 }
 
 /// Whether values of type `src` can go into a `LowCardinality` column whose

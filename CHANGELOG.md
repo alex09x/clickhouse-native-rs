@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.2.0 — 2026-11-28
+
+- `Tuple(T1, T2, ...)` and named `Tuple(a T1, b T2)` columns are read and
+  written, also inside `Array` and `Map`, with `Nullable` and
+  `LowCardinality` elements (#28). They read into Rust tuples of up to 12
+  elements (`block.get::<(u8, String), _>`, `Vec<(A, B)>` from arrays,
+  `HashMap<K, (A, B)>` from maps), and `Vec<(A, B)>` and `row!` values
+  `(a, b)` are inserted. Each element is cast to the table's element type
+  as a column would be, so an unnamed tuple goes into a named one and a
+  decimal that does not fit is an error. Named tuples keep their element
+  names in `SqlType::Tuple`.
+- The geo types `Point`, `Ring`, `LineString`, `MultiLineString`,
+  `Polygon`, `MultiPolygon` and `MultiPoint` are read as their tuple and
+  array forms: `(f64, f64)` for a point, `Vec<(f64, f64)>` for a ring or a
+  line, `Vec<Vec<(f64, f64)>>` for a polygon and `Vec<Vec<Vec<(f64, f64)>>>`
+  for a multipolygon.
+- Inserting strings into `IPv4` or `IPv6` columns (also tuple elements) is an
+  error for a string that is not an address; it panicked.
+- Pushing a row into a clone of a `Block` copies the shared columns of
+  `Array`, `Map`, `Nullable`, `LowCardinality`, `SimpleAggregateFunction` and
+  `Tuple` columns first; it panicked.
+- `Value` and `ValueRef` hash for every type (`Map` keys and tuple elements
+  of dates, UUIDs and others panicked with "not implemented"), floats,
+  booleans and addresses by their value; `ValueRef` compares booleans,
+  addresses and UUIDs by value. A `Decimal` hashes by its value without trailing
+  fraction zeros, as it compares (`2.0` and `2.00` hashed differently).
+  `Value` compares maps, and `DateTime64` values by their ticks (it
+  overflowed for dates after 2262).
+
 ## 2.1.0 — 2026-11-28
 
 - The fast column iterators check the type they read a column as against

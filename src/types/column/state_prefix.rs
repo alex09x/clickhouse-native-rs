@@ -28,6 +28,7 @@ use crate::{
             parse_array_type, parse_low_cardinality, parse_map_type, parse_nullable_type,
             parse_simple_agg_fun,
         },
+        column::tuple::parse_tuple_type,
         SqlType,
     },
 };
@@ -53,6 +54,10 @@ pub(crate) fn read_state_prefix<R: ReadEx>(reader: &mut R, type_name: &str) -> R
         read_state_prefix(reader, values)?;
     } else if let Some((_, inner)) = parse_simple_agg_fun(type_name) {
         read_state_prefix(reader, inner)?;
+    } else if let Some(elements) = parse_tuple_type(type_name) {
+        for (_, element) in elements {
+            read_state_prefix(reader, element)?;
+        }
     }
     Ok(())
 }
@@ -67,6 +72,11 @@ pub(crate) fn write_state_prefix(encoder: &mut Encoder, sql_type: &SqlType) {
         SqlType::Map(keys, values) => {
             write_state_prefix(encoder, keys);
             write_state_prefix(encoder, values);
+        }
+        SqlType::Tuple(elements) => {
+            for (_, element) in elements {
+                write_state_prefix(encoder, element);
+            }
         }
         _ => {}
     }

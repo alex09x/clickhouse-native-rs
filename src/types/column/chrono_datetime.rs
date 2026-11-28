@@ -77,7 +77,7 @@ impl ColumnFrom for Vec<Option<DateTime<Tz>>> {
         }
 
         W::wrap(NullableColumnData {
-            inner: Vec::column_from::<ArcColumnWrapper>(values),
+            inner: ColumnFrom::column_from::<ArcColumnWrapper>(values),
             nulls,
         })
     }

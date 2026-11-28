@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fmt,
     hash::{Hash, Hasher},
-    str,
+    mem, str,
     sync::Arc,
 };
 
@@ -60,6 +60,8 @@ pub enum ValueRef<'a> {
         &'static SqlType,
         Arc<HashMap<ValueRef<'a>, ValueRef<'a>>>,
     ),
+    /// The values of a tuple's elements.
+    Tuple(Arc<Vec<ValueRef<'a>>>),
 }
 
 impl<'a> Hash for ValueRef<'a> {
@@ -78,7 +80,19 @@ impl<'a> Hash for ValueRef<'a> {
             Self::UInt64(i) => i.hash(state),
             Self::UInt128(i) => i.hash(state),
             Self::UInt256(i) => i.hash(state),
-            _ => unimplemented!(),
+            Self::Bool(b) => b.hash(state),
+            Self::Date(d) => d.hash(state),
+            Self::DateTime(t, _) => t.hash(state),
+            // 0.0 and -0.0 are equal, so they hash alike.
+            Self::Float32(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
+            Self::Float64(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
+            Self::Ipv4(bytes) => bytes.hash(state),
+            Self::Ipv6(bytes) | Self::Uuid(bytes) => bytes.hash(state),
+            Self::Decimal(d) => d.hash(state),
+            Self::Tuple(values) => values.hash(state),
+            // Values of the other types hash by their kind only, which agrees
+            // with equality and does not panic for a map key or tuple element.
+            _ => mem::discriminant(self).hash(state),
         }
     }
 }
@@ -123,6 +137,11 @@ impl<'a> PartialEq for ValueRef<'a> {
 
                 this_time == that_time
             }
+            (ValueRef::Bool(a), ValueRef::Bool(b)) => a == b,
+            (ValueRef::Ipv4(a), ValueRef::Ipv4(b)) => a == b,
+            (ValueRef::Ipv6(a), ValueRef::Ipv6(b)) => a == b,
+            (ValueRef::Uuid(a), ValueRef::Uuid(b)) => a == b,
+            (ValueRef::Tuple(a), ValueRef::Tuple(b)) => a == b,
             (ValueRef::Map(a1, a2, map1), ValueRef::Map(b1, b2, map2)) => {
                 if map1.len() != map2.len() || a1 != b1 || a2 != b2 {
                     return false;
@@ -211,6 +230,10 @@ impl<'a> fmt::Display for ValueRef<'a> {
                 let cells: Vec<String> = vs.iter().map(|v| format!("{}-{}", v.0, v.1)).collect();
                 write!(f, "[{}]", cells.join(", "))
             }
+            ValueRef::Tuple(values) => {
+                let cells: Vec<String> = values.iter().map(|v| format!("{v}")).collect();
+                write!(f, "({})", cells.join(", "))
+            }
         }
     }
 }
@@ -252,6 +275,12 @@ impl<'a> From<ValueRef<'a>> for SqlType {
                 SqlType::DateTime(DateTimeType::DateTime64(*precision, *tz))
             }
             ValueRef::Map(k, v, _) => SqlType::Map(k, v),
+            ValueRef::Tuple(values) => SqlType::Tuple(
+                values
+                    .iter()
+                    .map(|value| (None, SqlType::from(value.clone()).into()))
+                    .collect(),
+            ),
         }
     }
 }
@@ -336,6 +365,9 @@ impl<'a> From<ValueRef<'a>> for Value {
                     value_list.insert(key, value);
                 }
                 Value::Map(k, v, Arc::new(value_list))
+            }
+            ValueRef::Tuple(values) => {
+                Value::Tuple(Arc::new(values.iter().cloned().map(Value::from).collect()))
             }
         }
     }
@@ -463,6 +495,9 @@ impl<'a> From<&'a Value> for ValueRef<'a> {
                     ref_map.insert(key_ref, value_ref);
                 }
                 ValueRef::Map(k, v, Arc::new(ref_map))
+            }
+            Value::Tuple(values) => {
+                ValueRef::Tuple(Arc::new(values.iter().map(ValueRef::from).collect()))
             }
         }
     }

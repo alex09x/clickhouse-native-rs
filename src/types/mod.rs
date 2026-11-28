@@ -52,6 +52,7 @@ mod decimal;
 mod enums;
 mod int256;
 mod options;
+mod tuple_convert;
 
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub(crate) struct Progress {
@@ -346,6 +347,8 @@ pub enum SqlType {
     Enum16(Vec<(String, i16)>),
     SimpleAggregateFunction(SimpleAggFunc, &'static SqlType),
     Map(&'static SqlType, &'static SqlType),
+    /// The elements of a tuple, with their names in a named tuple.
+    Tuple(Vec<(Option<String>, &'static SqlType)>),
 }
 
 lazy_static! {
@@ -456,6 +459,16 @@ impl SqlType {
                 format!("Enum16({})", a.join(",")).into()
             }
             SqlType::Map(k, v) => format!("Map({}, {})", k, v).into(),
+            SqlType::Tuple(elements) => {
+                let elements: Vec<String> = elements
+                    .iter()
+                    .map(|(name, element)| match name {
+                        Some(name) => format!("{} {element}", column::tuple::element_name(name)),
+                        None => element.to_string(),
+                    })
+                    .collect();
+                format!("Tuple({})", elements.join(", ")).into()
+            }
         }
     }
 

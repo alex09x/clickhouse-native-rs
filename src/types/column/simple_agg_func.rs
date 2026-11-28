@@ -1,3 +1,4 @@
+use super::column_data::make_mut;
 use crate::{
     binary::{Encoder, ReadEx},
     errors::Result,
@@ -47,7 +48,7 @@ impl ColumnData for SimpleAggregateFunctionColumnData {
     }
 
     fn push(&mut self, value: Value) {
-        let inner_column: &mut dyn ColumnData = Arc::get_mut(&mut self.inner).unwrap();
+        let inner_column = make_mut(&mut self.inner);
         inner_column.push(value);
     }
 

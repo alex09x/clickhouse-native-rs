@@ -52,11 +52,17 @@ impl Default for Decimal {
 }
 
 impl Hash for Decimal {
+    /// By the value without trailing fraction zeros, as equality compares:
+    /// 2.0 and 2.00 are equal and hash alike.
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.underlying.hash(state);
-        self.nobits.hash(state);
-        self.precision.hash(state);
-        self.scale.hash(state);
+        let mut value = self.internal128();
+        let mut scale = self.scale;
+        while scale > 0 && value % 10 == 0 {
+            value /= 10;
+            scale -= 1;
+        }
+        value.hash(state);
+        scale.hash(state);
     }
 }
 

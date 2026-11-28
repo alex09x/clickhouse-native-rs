@@ -1,4 +1,5 @@
 use super::column_data::expect_type;
+use super::column_data::make_mut;
 use chrono_tz::Tz;
 use either::Either;
 use std::{borrow::Cow, collections::HashMap, mem, ptr, sync::Arc};
@@ -367,9 +368,7 @@ impl ColumnData for LowCardinalityColumnData {
         match value_map.get_mut(&value) {
             None => {
                 let new_index = self.inner.len();
-                Arc::get_mut(&mut self.inner)
-                    .expect("Column shouldn't be shared")
-                    .push(value.clone());
+                make_mut(&mut self.inner).push(value.clone());
                 value_map.insert(value, new_index);
                 self.index.push(new_index);
             }

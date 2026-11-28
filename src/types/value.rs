@@ -61,6 +61,8 @@ pub enum Value {
         &'static SqlType,
         Arc<HashMap<Value, Value>>,
     ),
+    /// The values of a tuple's elements.
+    Tuple(Arc<Vec<Value>>),
 }
 
 impl Hash for Value {
@@ -82,7 +84,17 @@ impl Hash for Value {
             Self::Date(d) => d.hash(state),
             Self::DateTime(t, _) => t.hash(state),
             Self::DateTime64(t, (prec_a, _)) => (*t, *prec_a).hash(state),
-            _ => unimplemented!(),
+            Self::Bool(b) => b.hash(state),
+            // 0.0 and -0.0 are equal, so they hash alike.
+            Self::Float32(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
+            Self::Float64(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
+            Self::Ipv4(bytes) => bytes.hash(state),
+            Self::Ipv6(bytes) | Self::Uuid(bytes) => bytes.hash(state),
+            Self::Decimal(d) => d.hash(state),
+            Self::Tuple(values) => values.hash(state),
+            // Values of the other types hash by their kind only, which agrees
+            // with equality and does not panic for a map key or tuple element.
+            _ => mem::discriminant(self).hash(state),
         }
     }
 }
@@ -125,31 +137,14 @@ impl PartialEq for Value {
                 *values_a == *values_b && *val_a == *val_b
             }
             (Value::Ipv4(a), Value::Ipv4(b)) => *a == *b,
+            (Value::Tuple(a), Value::Tuple(b)) => a == b,
+            (Value::Map(ka, va, a), Value::Map(kb, vb, b)) => ka == kb && va == vb && a == b,
             (Value::Ipv6(a), Value::Ipv6(b)) => *a == *b,
             (Value::Uuid(a), Value::Uuid(b)) => *a == *b,
-            (Value::DateTime64(a, (prec_a, tz_a)), Value::DateTime64(b, (prec_b, tz_b))) => {
-                // chrono has no "variable-precision" offset method. As a
-                // fallback, we always use `timestamp_nanos` and multiply by
-                // the correct value.
-                #[rustfmt::skip]
-                const MULTIPLIERS: [i64; 10] = [
-                    1_000_000_000, // 1 s  is 10^9 nanos
-                      100_000_000,
-                       10_000_000,
-                        1_000_000, // 1 ms is 10^6 nanos
-                          100_000,
-                           10_000,
-                            1_000, // 1 µs is 10^3 nanos
-                              100,
-                               10,
-                                1, // 1 ns is 1 nanos!
-                ];
-
-                // The precision must be in the [0 - 9] range. As such, the
-                // following indexing can not fail.
-                prec_a == prec_b
-                    && tz_a.timestamp_nanos(a * MULTIPLIERS[*prec_a as usize])
-                        == tz_b.timestamp_nanos(b * MULTIPLIERS[*prec_b as usize])
+            (Value::DateTime64(a, (prec_a, _)), Value::DateTime64(b, (prec_b, _))) => {
+                // With the same precision the ticks are the instant, whatever the
+                // time zones; converting them to nanoseconds overflows after 2262.
+                prec_a == prec_b && a == b
             }
 
             _ => false,
@@ -198,6 +193,12 @@ impl Value {
             SqlType::Enum8(values) => Value::Enum8(values, Enum8(0)),
             SqlType::Enum16(values) => Value::Enum16(values, Enum16(0)),
             SqlType::Map(k, v) => Value::Map(k, v, Arc::new(HashMap::default())),
+            SqlType::Tuple(elements) => Value::Tuple(Arc::new(
+                elements
+                    .into_iter()
+                    .map(|(_, element)| Value::default(element.clone()))
+                    .collect(),
+            )),
         }
     }
 }
@@ -285,6 +286,10 @@ impl fmt::Display for Value {
                     .collect();
                 write!(f, "[{}]", cells.join(", "))
             }
+            Value::Tuple(values) => {
+                let cells: Vec<String> = values.iter().map(|v| format!("{v}")).collect();
+                write!(f, "({})", cells.join(", "))
+            }
         }
     }
 }
@@ -330,6 +335,12 @@ impl From<Value> for SqlType {
                 SqlType::DateTime(DateTimeType::DateTime64(precision, tz))
             }
             Value::Map(k, v, _) => SqlType::Map(k, v),
+            Value::Tuple(values) => SqlType::Tuple(
+                values
+                    .iter()
+                    .map(|value| (None, SqlType::from(value.clone()).into()))
+                    .collect(),
+            ),
         }
     }
 }

@@ -10,6 +10,7 @@ use crate::{
         column::{
             datetime64::DEFAULT_TZ,
             decimal::{check_decimal_push, may_hold_decimal},
+            tuple::tuple_shape_fits,
             ArcColumnWrapper, ColumnData,
         },
         Column, ColumnType, SqlType, Value,
@@ -159,6 +160,16 @@ fn put_param<K: ColumnType>(
 /// Checks a value against the column it goes to: an existing one, or the one
 /// `put_param` makes from the value.
 fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Result<()> {
+    // A value that is not a tuple goes into a tuple column only as an error.
+    if let Ok(col_index) = key.get_index(&block.columns) {
+        let column = &block.columns[col_index];
+        if column.is_tuple() && !matches!(value, Value::Tuple(_)) {
+            return Err(Error::FromSql(FromSqlError::InvalidType {
+                src: SqlType::from(value.clone()).to_string(),
+                dst: column.sql_type().to_string(),
+            }));
+        }
+    }
     if !may_hold_decimal(value) {
         return Ok(());
     }
@@ -166,6 +177,12 @@ fn check_param<K: ColumnType>(key: &str, value: &Value, block: &Block<K>) -> Res
         Ok(col_index) => block.columns[col_index].sql_type(),
         Err(_) => SqlType::from(value.clone()),
     };
+    if !tuple_shape_fits(&sql_type, value) {
+        return Err(Error::FromSql(FromSqlError::InvalidType {
+            src: SqlType::from(value.clone()).to_string(),
+            dst: sql_type.to_string(),
+        }));
+    }
     check_decimal_push(key, &sql_type, value)
 }
 
