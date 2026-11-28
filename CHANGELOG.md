@@ -1,0 +1,38 @@
+# Changelog
+
+## 1.3.0 — 2026-11-28
+
+- Building a block from a `Vec` of numbers takes the vector as the column's
+  storage instead of copying it element by element.
+- `Vec<&str>` columns go into the string pool directly, without a `String`
+  per element first.
+- A string pool built from a vector is one chunk of exactly the strings'
+  total length, filled with one copy per string.
+- `benches/trades.rs` measures inserting and reading blocks shaped like
+  market trade tables: wall time, client CPU time and heap allocations.
+
+On 500,000 rows next to the server, building the block takes 14.1 ms and
+17.1 MiB instead of 16.1 ms and 65.8 MiB with clickhouse-rs 1.36.0 (#9, #10).
+
+## 1.2.0 — 2026-11-28
+
+- ZSTD: replies compressed with ZSTD (the default of ClickHouse 26.11) are
+  read, and `compression=zstd` makes the client send ZSTD (#5, #6).
+- New `Compression` enum and `Options::compression`.
+- Outgoing data is framed in pieces of at most 1 MiB before compression.
+- Incoming frames are checked against the limits of ClickHouse's
+  `CompressionInfo.h` before anything is allocated; malformed frames are
+  errors instead of panics.
+
+## 1.1.0 — 2026-11-27
+
+First release under the name `clickhouse-native-rs`, continuing
+[clickhouse-rs](https://github.com/suharev7/clickhouse-rs) by Mikhail Sukharev.
+
+- The crate is imported as `clickhouse_native_rs`; the API is the same.
+- Builds cleanly with current Rust and clippy for every feature set.
+- `LowCardinality` columns no longer build a `*const dyn` value with a null
+  vtable.
+- `Certificate::from_pem` returns an error for bad input or input without a
+  certificate.
+- CI against ClickHouse 26.3, 26.8 and 26.11, plain and over TLS.
