@@ -1,6 +1,8 @@
-use std::{io::Write, slice};
+use std::slice;
 
 const AVG_STR_SIZE: usize = 80;
+/// Rows per chunk when strings are appended to a pool built from a vector.
+const APPEND_CAPACITY: usize = 1024;
 
 #[derive(Copy, Clone)]
 struct StringPtr {
@@ -41,12 +43,28 @@ where
     T: AsRef<[u8]>,
 {
     fn from(source: Vec<T>) -> Self {
-        let mut pool = StringPool::with_capacity(source.len());
+        // One chunk of exactly the strings' total length, filled by copying
+        // each string once, instead of a zeroed estimate filled in a second pass.
+        let total = source.iter().map(|s| s.as_ref().len()).sum();
+        let mut chunk = Vec::with_capacity(total);
+        let mut pointers = Vec::with_capacity(source.len());
         for s in source.iter() {
-            let mut b = pool.allocate(s.as_ref().len());
-            b.write_all(s.as_ref()).unwrap();
+            let bytes = s.as_ref();
+            pointers.push(StringPtr {
+                chunk: 0,
+                shift: chunk.len(),
+                len: bytes.len(),
+            });
+            chunk.extend_from_slice(bytes);
         }
-        pool
+        StringPool {
+            position: chunk.len(),
+            chunks: vec![chunk],
+            pointers,
+            // The growth hint for later appends: the chunk above is full, and
+            // sizing the next one by the source length would undo the saving.
+            capacity: APPEND_CAPACITY,
+        }
     }
 }
 
@@ -168,5 +186,22 @@ mod test {
             let s = String::from_utf8(Vec::from(pool.get(i))).unwrap();
             assert_eq!(s, format!("text-{i}"));
         }
+    }
+
+    #[test]
+    fn test_from_vec_then_allocate() {
+        let source = vec!["", "a", "bcd", "", "efghij"];
+        let mut pool = StringPool::from(source.clone());
+        assert_eq!(pool.len(), source.len());
+        for (i, s) in source.iter().enumerate() {
+            assert_eq!(pool.get(i), s.as_bytes());
+        }
+
+        pool.allocate(3).copy_from_slice(b"xyz");
+        assert_eq!(pool.get(source.len()), b"xyz");
+        assert_eq!(pool.get(4), b"efghij");
+
+        let empty = StringPool::from(Vec::<String>::new());
+        assert_eq!(empty.len(), 0);
     }
 }

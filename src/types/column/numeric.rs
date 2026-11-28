@@ -49,11 +49,9 @@ where
         + 'static,
 {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
-        let mut data = List::with_capacity(source.len());
-        for s in source {
-            data.push(s);
-        }
-        W::wrap(VectorColumnData { data })
+        W::wrap(VectorColumnData {
+            data: List::from_vec(source),
+        })
     }
 }
 

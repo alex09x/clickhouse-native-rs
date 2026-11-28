@@ -1,5 +1,5 @@
 use chrono_tz::Tz;
-use std::{io::Write, string::ToString, sync::Arc};
+use std::{io::Write, sync::Arc};
 
 use either::Either;
 
@@ -54,8 +54,9 @@ impl ColumnFrom for Vec<String> {
 
 impl ColumnFrom for Vec<&str> {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
-        let data: Vec<_> = source.iter().map(ToString::to_string).collect();
-        W::wrap(StringColumnData { pool: data.into() })
+        W::wrap(StringColumnData {
+            pool: source.into(),
+        })
     }
 }
 
