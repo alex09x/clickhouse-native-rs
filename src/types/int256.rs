@@ -20,7 +20,7 @@
 //! convert to and from decimal text. Arithmetic is left to a big integer
 //! crate of the caller's choice through `to_le_bytes` and `from_le_bytes`.
 
-use std::{cmp::Ordering, error, fmt, str::FromStr};
+use std::{cmp::Ordering, error, fmt, str::FromStr, sync::OnceLock};
 
 use crate::types::{Marshal, SqlType, StatBuffer, Unmarshal};
 
@@ -227,6 +227,45 @@ impl UInt256 {
     /// The 32 little-endian bytes of the value.
     pub const fn to_le_bytes(self) -> [u8; 32] {
         self.0
+    }
+
+    /// 10 to the power `n`, or `None` past 10^77, the largest that fits.
+    pub(crate) fn pow10(n: u32) -> Option<UInt256> {
+        static POWERS: OnceLock<Vec<UInt256>> = OnceLock::new();
+        let powers = POWERS.get_or_init(|| {
+            let mut value = [1, 0, 0, 0];
+            let mut powers = vec![UInt256(bytes(value))];
+            while let Some(next) = mul_add(value, 10, 0) {
+                value = next;
+                powers.push(UInt256(bytes(value)));
+            }
+            powers
+        });
+        powers.get(n as usize).copied()
+    }
+
+    /// `self * factor`, or `None` when it needs more than 256 bits.
+    pub(crate) fn checked_mul_small(self, factor: u64) -> Option<UInt256> {
+        mul_add(limbs(&self.0), factor, 0).map(|value| UInt256(bytes(value)))
+    }
+
+    /// `(self / divisor, self % divisor)`.
+    pub(crate) fn div_rem_small(self, divisor: u64) -> (UInt256, u64) {
+        let (quotient, rem) = div_rem(limbs(&self.0), divisor);
+        (UInt256(bytes(quotient)), rem)
+    }
+}
+
+impl Int256 {
+    /// The value of a sign and a magnitude, or `None` when it is out of range.
+    pub(crate) fn from_sign_magnitude(negative: bool, magnitude: UInt256) -> Option<Int256> {
+        let magnitude = limbs(&magnitude.0);
+        if negative {
+            (compare(magnitude, limbs(&Int256::MIN.0)) != Ordering::Greater)
+                .then(|| Int256(bytes(negate(magnitude))))
+        } else {
+            (magnitude[3] & SIGN_BIT == 0).then(|| Int256(bytes(magnitude)))
+        }
     }
 }
 

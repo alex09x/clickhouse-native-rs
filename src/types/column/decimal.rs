@@ -8,7 +8,8 @@ use crate::{
     errors::{Error, Result},
     types::{
         column::{
-            column_data::{BoxColumnData, ColumnData},
+            column_data::{ArcColumnData, BoxColumnData, ColumnData},
+            decimal256::{cast_decimal_column, decimal256_value},
             list::List,
             nullable::NullableColumnData,
             util::extract_nulls_and_values,
@@ -129,7 +130,7 @@ impl ColumnFrom for Vec<Option<Decimal>> {
     }
 }
 
-fn does_not_fit(decimal: &Decimal, column: &str, sql_type: &SqlType) -> Error {
+fn does_not_fit(decimal: &dyn std::fmt::Display, column: &str, sql_type: &SqlType) -> Error {
     Error::Other(
         format!("the value {decimal} of column `{column}` does not fit into {sql_type}").into(),
     )
@@ -172,13 +173,23 @@ fn pushed_value(decimal: &Decimal, precision: u8, scale: u8) -> Option<i128> {
 /// The first decimal in `value` that a column of `sql_type` cannot store,
 /// following the push rules of `Nullable`, `Array`, `Map` and
 /// `SimpleAggregateFunction` columns.
-fn misfit<'a>(sql_type: &SqlType, value: &'a Value) -> Option<&'a Decimal> {
+fn misfit<'a>(sql_type: &SqlType, value: &'a Value) -> Option<&'a Value> {
     match (sql_type, value) {
+        // A Decimal256 column takes both kinds of decimal.
+        (SqlType::Decimal(precision, scale), Value::Decimal(_) | Value::Decimal256(_))
+            if *precision > 38 =>
+        {
+            decimal256_value(value, *precision, *scale)
+                .is_none()
+                .then_some(value)
+        }
         (SqlType::Decimal(precision, scale), Value::Decimal(decimal)) => {
             pushed_value(decimal, *precision, *scale)
                 .is_none()
-                .then_some(decimal)
+                .then_some(value)
         }
+        // A narrower column takes a Decimal256 only through a cast on insert.
+        (SqlType::Decimal(..), Value::Decimal256(_)) => Some(value),
         (SqlType::Nullable(inner), Value::Nullable(Either::Right(value))) => misfit(inner, value),
         (SqlType::Nullable(_), Value::Nullable(Either::Left(_))) => None,
         // A nullable column takes a value that is not wrapped in Nullable too.
@@ -217,6 +228,7 @@ pub(crate) fn may_hold_decimal(value: &Value) -> bool {
     matches!(
         value,
         Value::Decimal(_)
+            | Value::Decimal256(_)
             | Value::Nullable(Either::Right(_))
             | Value::Array(..)
             | Value::Map(..)
@@ -241,6 +253,14 @@ pub(crate) fn check_decimal_push(column: &str, sql_type: &SqlType, value: &Value
 impl ColumnData for DecimalColumnData {
     fn sql_type(&self) -> SqlType {
         SqlType::Decimal(self.precision, self.scale)
+    }
+
+    /// Inside an array or a map, a decimal widens into a Decimal256 one.
+    fn cast_to(&self, _this: &ArcColumnData, target: &SqlType) -> Option<ArcColumnData> {
+        match target {
+            SqlType::Decimal(precision, _) if *precision > 38 => cast_decimal_column(self, target),
+            _ => None,
+        }
     }
 
     fn save(&self, encoder: &mut Encoder, start: usize, end: usize) {

@@ -13,7 +13,7 @@ use crate::{
         column::datetime64::to_datetime,
         date_converter::days_to_date,
         value::{decode_ipv4, decode_ipv6},
-        Decimal, Enum16, Enum8, Int256, SqlType, UInt256, ValueRef,
+        Decimal, Decimal256, Enum16, Enum8, Int256, SqlType, UInt256, ValueRef,
     },
 };
 
@@ -78,6 +78,25 @@ macro_rules! from_sql_wide_impl {
 }
 
 from_sql_wide_impl! { Int256, UInt256 }
+
+impl<'a> FromSql<'a> for Decimal256 {
+    fn from_sql(value: ValueRef<'a>) -> FromSqlResult<Self> {
+        match value {
+            // The variant is public: its precision and scale are checked here.
+            ValueRef::Decimal256(v, precision, scale) if precision <= 76 && scale <= precision => {
+                Ok(Decimal256::from_raw(*v, precision, scale))
+            }
+            ValueRef::Decimal(v) => Ok(Decimal256::from(v)),
+            _ => {
+                let from = SqlType::from(value).to_string();
+                Err(Error::FromSql(FromSqlError::InvalidType {
+                    src: from,
+                    dst: "Decimal256".into(),
+                }))
+            }
+        }
+    }
+}
 
 impl<'a> FromSql<'a> for Enum8 {
     fn from_sql(value: ValueRef<'a>) -> FromSqlResult<Self> {

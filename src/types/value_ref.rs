@@ -18,7 +18,7 @@ use crate::{
         date_converter::days_to_date,
         decimal::Decimal,
         value::{decode_ipv4, decode_ipv6, AppDate, AppDateTime},
-        DateTimeType, Enum16, Enum8, Int256, SqlType, UInt256, Value,
+        DateTimeType, Decimal256, Enum16, Enum8, Int256, SqlType, UInt256, Value,
     },
 };
 
@@ -53,6 +53,9 @@ pub enum ValueRef<'a> {
     Nullable(Either<&'static SqlType, Box<ValueRef<'a>>>),
     Array(&'static SqlType, Arc<Vec<ValueRef<'a>>>),
     Decimal(Decimal),
+    /// A decimal of 39 to 76 digits: its value, borrowed from the column,
+    /// precision and scale.
+    Decimal256(&'a Int256, u8, u8),
     Ipv4([u8; 4]),
     Ipv6([u8; 16]),
     Uuid([u8; 16]),
@@ -93,6 +96,7 @@ impl<'a> Hash for ValueRef<'a> {
             Self::Ipv4(bytes) => bytes.hash(state),
             Self::Ipv6(bytes) | Self::Uuid(bytes) => bytes.hash(state),
             Self::Decimal(d) => d.hash(state),
+            Self::Decimal256(v, p, s) => Decimal256::from_raw(**v, *p, *s).hash(state),
             Self::Tuple(values) => values.hash(state),
             // Values of the other types hash by their kind only, which agrees
             // with equality and does not panic for a map key or tuple element.
@@ -131,6 +135,9 @@ impl<'a> PartialEq for ValueRef<'a> {
             (ValueRef::Nullable(a), ValueRef::Nullable(b)) => *a == *b,
             (ValueRef::Array(ta, a), ValueRef::Array(tb, b)) => *ta == *tb && *a == *b,
             (ValueRef::Decimal(a), ValueRef::Decimal(b)) => *a == *b,
+            (ValueRef::Decimal256(a, pa, sa), ValueRef::Decimal256(b, pb, sb)) => {
+                Decimal256::from_raw(**a, *pa, *sa) == Decimal256::from_raw(**b, *pb, *sb)
+            }
             (ValueRef::Enum8(a0, a1), ValueRef::Enum8(b0, b1)) => *a1 == *b1 && *a0 == *b0,
             (ValueRef::Enum16(a0, a1), ValueRef::Enum16(b0, b1)) => *a1 == *b1 && *a0 == *b0,
             (ValueRef::DateTime64(this, this_params), ValueRef::DateTime64(that, that_params)) => {
@@ -219,6 +226,9 @@ impl<'a> fmt::Display for ValueRef<'a> {
                 write!(f, "[{}]", cells.join(", "))
             }
             ValueRef::Decimal(v) => fmt::Display::fmt(v, f),
+            ValueRef::Decimal256(v, p, s) => {
+                fmt::Display::fmt(&Decimal256::from_raw(**v, *p, *s), f)
+            }
             ValueRef::Ipv4(v) => {
                 write!(f, "{}", decode_ipv4(v))
             }
@@ -276,6 +286,7 @@ impl<'a> From<ValueRef<'a>> for SqlType {
             },
             ValueRef::Array(t, _) => SqlType::Array(t),
             ValueRef::Decimal(v) => SqlType::Decimal(v.precision, v.scale),
+            ValueRef::Decimal256(_, precision, scale) => SqlType::Decimal(precision, scale),
             ValueRef::Enum8(values, _) => SqlType::Enum8(values),
             ValueRef::Enum16(values, _) => SqlType::Enum16(values),
             ValueRef::Ipv4(_) => SqlType::Ipv4,
@@ -363,6 +374,7 @@ impl<'a> From<ValueRef<'a>> for Value {
                 Value::Array(t, Arc::new(value_list))
             }
             ValueRef::Decimal(v) => Value::Decimal(v),
+            ValueRef::Decimal256(v, p, s) => Value::Decimal256(Decimal256::from_raw(*v, p, s)),
             ValueRef::Enum8(e_v, v) => Value::Enum8(e_v, v),
             ValueRef::Enum16(e_v, v) => Value::Enum16(e_v, v),
             ValueRef::Ipv4(v) => Value::Ipv4(v),
@@ -494,6 +506,9 @@ impl<'a> From<&'a Value> for ValueRef<'a> {
                 ValueRef::Array(t, Arc::new(ref_vec))
             }
             Value::Decimal(v) => ValueRef::Decimal(v.clone()),
+            Value::Decimal256(v) => {
+                ValueRef::Decimal256(v.internal_ref(), v.precision() as u8, v.scale() as u8)
+            }
             Value::Enum8(values, v) => ValueRef::Enum8(values.to_vec(), *v),
             Value::Enum16(values, v) => ValueRef::Enum16(values.to_vec(), *v),
             Value::Ipv4(v) => ValueRef::Ipv4(*v),

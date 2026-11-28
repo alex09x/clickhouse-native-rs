@@ -39,6 +39,7 @@ mod concat;
 pub(crate) mod date;
 pub(crate) mod datetime64;
 pub(crate) mod decimal;
+pub(crate) mod decimal256;
 mod enums;
 mod factory;
 pub(crate) mod fixed_string;
@@ -332,6 +333,43 @@ impl<K: ColumnType> Column<K> {
             (SqlType::FixedString(n), SqlType::Array(SqlType::UInt8)) => {
                 let string_column = self.cast_to(SqlType::String)?;
                 string_column.cast_to(SqlType::FixedString(n))
+            }
+            // A Decimal256 on either side: value by value, checked against the
+            // target's precision.
+            (SqlType::Decimal(dst_p, _), SqlType::Decimal(src_p, _))
+                if dst_p > 38 || src_p > 38 =>
+            {
+                let name = self.name().to_owned();
+                let data = decimal256::cast_decimal256(&self, &dst_type)?;
+                Ok(Column {
+                    name,
+                    data,
+                    _marker: marker::PhantomData,
+                })
+            }
+            // Plain decimals into a nullable column: the column takes them as is.
+            (SqlType::Nullable(SqlType::Decimal(dst_p, _)), SqlType::Decimal(src_p, _))
+                if *dst_p > 38 || src_p > 38 =>
+            {
+                let name = self.name().to_owned();
+                let data = decimal256::cast_decimal256(&self, &dst_type)?;
+                Ok(Column {
+                    name,
+                    data,
+                    _marker: marker::PhantomData,
+                })
+            }
+            (
+                SqlType::Nullable(SqlType::Decimal(dst_p, _)),
+                SqlType::Nullable(SqlType::Decimal(src_p, _)),
+            ) if *dst_p > 38 || *src_p > 38 => {
+                let name = self.name().to_owned();
+                let data = decimal256::cast_decimal256(&self, &dst_type)?;
+                Ok(Column {
+                    name,
+                    data,
+                    _marker: marker::PhantomData,
+                })
             }
             (SqlType::Decimal(dst_p, dst_s), SqlType::Decimal(_, _)) => {
                 let name = self.name().to_owned();

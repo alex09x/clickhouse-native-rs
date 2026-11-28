@@ -19,6 +19,7 @@ use crate::{
             date::DateColumnData,
             datetime64::DateTime64ColumnData,
             decimal::DecimalColumnData,
+            decimal256::Decimal256ColumnData,
             enums::{Enum16ColumnData, Enum8ColumnData},
             fixed_string::FixedStringColumnData,
             ip::{IpColumnData, Ipv4, Ipv6, Uuid},
@@ -108,6 +109,8 @@ impl dyn ColumnData {
                     W::wrap(ArrayColumnData::load(reader, inner_type, size, tz)?)
                 } else if let Some(inner_type) = parse_map_type(type_name) {
                     W::wrap(MapColumnData::load(reader, inner_type, size, tz)?)
+                } else if let Some((precision, scale)) = parse_decimal256(type_name) {
+                    W::wrap(Decimal256ColumnData::load(reader, precision, scale, size)?)
                 } else if let Some((precision, scale, nobits)) = parse_decimal(type_name) {
                     W::wrap(DecimalColumnData::load(
                         reader, precision, scale, nobits, size, tz,
@@ -198,6 +201,12 @@ impl dyn ColumnData {
                     func,
                 })
             }
+            SqlType::Decimal(precision, scale) if precision > 76 || scale > precision => {
+                return Err(format!("Decimal({precision}, {scale}) is not a decimal type").into());
+            }
+            SqlType::Decimal(precision, scale) if precision > 38 => W::wrap(
+                Decimal256ColumnData::with_capacity(precision, scale, capacity),
+            ),
             SqlType::Decimal(precision, scale) => {
                 let nobits = NoBits::from_precision(precision).unwrap();
 
@@ -359,6 +368,23 @@ pub(super) fn parse_simple_agg_fun(source: &str) -> Option<(SimpleAggFunc, &str)
     };
 
     Some((func, agg_type))
+}
+
+/// `Decimal256(S)` and `Decimal(P, S)` with `P` from 39 to 76.
+fn parse_decimal256(source: &str) -> Option<(u8, u8)> {
+    let (precision, scale) = if let Some(scale) = source.strip_prefix("Decimal256(") {
+        (76, scale.strip_suffix(')')?.trim().parse::<u8>().ok()?)
+    } else {
+        let params = source.strip_prefix("Decimal(")?.strip_suffix(')')?;
+        let (precision, scale) = params.split_once(',')?;
+        let precision: u8 = precision.trim().parse().ok()?;
+        let scale: u8 = scale.trim().parse().ok()?;
+        if !(39..=76).contains(&precision) {
+            return None;
+        }
+        (precision, scale)
+    };
+    (scale <= precision).then_some((precision, scale))
 }
 
 fn parse_decimal(source: &str) -> Option<(u8, u8, NoBits)> {
@@ -629,6 +655,12 @@ mod test {
         assert_eq!(parse_decimal("Decimal128(10)junk"), None);
         assert_eq!(parse_decimal("Decimal64(19)"), None);
         assert_eq!(parse_decimal("Decimal(39, 4)"), None);
+        assert_eq!(parse_decimal256("Decimal(39, 4)"), Some((39, 4)));
+        assert_eq!(parse_decimal256("Decimal256(76)"), Some((76, 76)));
+        assert_eq!(parse_decimal256("Decimal256(77)"), None);
+        assert_eq!(parse_decimal256("Decimal(77, 4)"), None);
+        assert_eq!(parse_decimal256("Decimal(38, 4)"), None);
+        assert_eq!(parse_decimal256("Decimal(50, 51)"), None);
         assert_eq!(parse_decimal("Decimal(2000, 4)"), None);
         assert_eq!(parse_decimal("Decimal(3, 4)"), None);
         assert_eq!(parse_decimal("Decimal(20, -4)"), None);

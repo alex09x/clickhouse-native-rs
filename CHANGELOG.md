@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.4.0 — 2026-11-28
+
+- `Decimal256(S)` and `Decimal(P, S)` with a precision from 39 to 76 are read
+  and written, plain and `Nullable` (#30). Their values are the new
+  `types::Decimal256`: an `Int256` with a precision and a scale, parsed from
+  and printed as decimal text, compared and hashed by value, convertible to
+  `f64` and from `Decimal`. `Decimal` keeps up to 38 digits, so `ValueRef`
+  stays 32 bytes; `ValueRef::Decimal256` borrows the value from the column.
+- `Vec<Decimal256>`, `Vec<Option<Decimal256>>` and `row!` values are inserted.
+  A cast with a Decimal256 on either side goes value by value: `Decimal`
+  values widen into Decimal256 columns, Decimal256 values narrow into
+  `Decimal(P, S)` up to 38 digits when they fit, and a value with more
+  digits than the target holds is an error ("does not fit").
+  The same casts apply inside arrays and maps, and plain values go into
+  `Nullable` Decimal256 columns.
+
 ## 2.3.0 — 2026-11-28
 
 - `Date32` columns (days from 1900-01-01 to 2299-12-31) are read and written,

@@ -12,6 +12,7 @@ pub use self::{
     block::{Block, Compression, RCons, RNil, Row, RowBuilder, Rows},
     column::{Column, ColumnType, Complex, Simple},
     decimal::Decimal,
+    decimal256::{Decimal256, ParseDecimal256Error},
     enums::{Enum16, Enum8},
     from_sql::{FromSql, FromSqlResult},
     int256::{Int256, Int256Error, UInt256},
@@ -49,6 +50,7 @@ mod query;
 pub(crate) mod query_result;
 
 mod decimal;
+mod decimal256;
 mod enums;
 mod int256;
 mod options;

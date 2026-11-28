@@ -17,7 +17,7 @@ use crate::types::{
     column::datetime64::{to_datetime, DEFAULT_TZ},
     date_converter::{date_days, days_to_date},
     decimal::{Decimal, NoBits},
-    DateConverter, DateTimeType, Enum16, Enum8, HasSqlType, Int256, SqlType, UInt256,
+    DateConverter, DateTimeType, Decimal256, Enum16, Enum8, HasSqlType, Int256, SqlType, UInt256,
 };
 
 pub(crate) type AppDateTime = DateTime<Tz>;
@@ -57,6 +57,8 @@ pub enum Value {
     Nullable(Either<&'static SqlType, Box<Value>>),
     Array(&'static SqlType, Arc<Vec<Value>>),
     Decimal(Decimal),
+    /// A decimal of 39 to 76 digits.
+    Decimal256(Decimal256),
     Enum8(Vec<(String, i8)>, Enum8),
     Enum16(Vec<(String, i16)>, Enum16),
     Map(
@@ -95,6 +97,7 @@ impl Hash for Value {
             Self::Ipv4(bytes) => bytes.hash(state),
             Self::Ipv6(bytes) | Self::Uuid(bytes) => bytes.hash(state),
             Self::Decimal(d) => d.hash(state),
+            Self::Decimal256(d) => d.hash(state),
             Self::Tuple(values) => values.hash(state),
             // Values of the other types hash by their kind only, which agrees
             // with equality and does not panic for a map key or tuple element.
@@ -135,6 +138,7 @@ impl PartialEq for Value {
             (Value::Nullable(a), Value::Nullable(b)) => *a == *b,
             (Value::Array(ta, a), Value::Array(tb, b)) => *ta == *tb && *a == *b,
             (Value::Decimal(a), Value::Decimal(b)) => *a == *b,
+            (Value::Decimal256(a), Value::Decimal256(b)) => a == b,
             (Value::Enum8(values_a, val_a), Value::Enum8(values_b, val_b)) => {
                 *values_a == *values_b && *val_a == *val_b
             }
@@ -187,6 +191,9 @@ impl Value {
             SqlType::DateTime(_) => 0_u32.to_date(*DEFAULT_TZ).into(),
             SqlType::Nullable(inner) => Value::Nullable(Either::Left(inner)),
             SqlType::Array(inner) => Value::Array(inner, Arc::new(Vec::default())),
+            SqlType::Decimal(precision, scale) if precision > 38 => {
+                Value::Decimal256(Decimal256::from_raw(Int256::ZERO, precision, scale))
+            }
             SqlType::Decimal(precision, scale) => Value::Decimal(Decimal::from_raw(
                 0,
                 precision,
@@ -273,6 +280,7 @@ impl fmt::Display for Value {
                 write!(f, "[{}]", cells.join(", "))
             }
             Value::Decimal(v) => fmt::Display::fmt(v, f),
+            Value::Decimal256(v) => fmt::Display::fmt(v, f),
             Value::Ipv4(v) => {
                 write!(f, "{}", decode_ipv4(v))
             }
@@ -337,6 +345,7 @@ impl From<Value> for SqlType {
             },
             Value::Array(t, _) => SqlType::Array(t),
             Value::Decimal(v) => SqlType::Decimal(v.precision, v.scale),
+            Value::Decimal256(v) => SqlType::Decimal(v.precision() as u8, v.scale() as u8),
             Value::Ipv4(_) => SqlType::Ipv4,
             Value::Ipv6(_) => SqlType::Ipv6,
             Value::Uuid(_) => SqlType::Uuid,
@@ -510,6 +519,7 @@ value_from! {
     f64: Float64,
 
     Decimal: Decimal,
+    Decimal256: Decimal256,
 
     [u8; 4]: Ipv4,
     [u8; 16]: Ipv6
