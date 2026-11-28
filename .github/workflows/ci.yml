@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MITTS_VERSION: "0.5.9"
+  # The installer takes the latest stable Mitts release.
   MITTS_NO_SOURCE_FALLBACK: "1"
   RUST_BACKTRACE: "1"
 
@@ -40,6 +40,7 @@ jobs:
           curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
           MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
       - name: Format
         run: mitts fmt --all --check
       - name: Clippy (default features)
@@ -87,6 +88,7 @@ jobs:
           curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
           MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
       - name: Server version
         run: docker exec "${{ job.services.clickhouse.id }}" clickhouse-client -q "SELECT version()"
       - name: Test
@@ -126,6 +128,7 @@ jobs:
           curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
           MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/mitts" --version
       - name: Wait for the secure port
         run: |
           for _ in $(seq 1 60); do
