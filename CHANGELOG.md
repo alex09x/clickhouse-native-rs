@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0 — 2026-11-28
+
+- `QueryResult::stream_blocks` on a result without rows returns the block
+  that describes the columns (zero rows) instead of nothing, so the column
+  names and types of an empty result are known. Blocks without rows after
+  the first one are no longer returned by `stream_blocks` (#14).
+
 ## 1.5.0 — 2026-11-28
 
 - Large INSERTs over TLS no longer hang at random. The client wrote the

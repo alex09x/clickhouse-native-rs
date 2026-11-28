@@ -8,7 +8,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! clickhouse-native-rs = "1.5"
+//! clickhouse-native-rs = "1.6"
 //! ```
 //!
 //! ### Supported data types

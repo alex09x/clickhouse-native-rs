@@ -21,6 +21,9 @@ pub(crate) struct BlockStream<'a> {
     state: BlockStreamState,
     block_index: usize,
     skip_first_block: bool,
+    // The skipped first block: it describes the columns, and it is the whole
+    // answer when the result has no rows
+    header: Option<Block>,
 }
 
 #[derive(Clone, Copy)]
@@ -66,6 +69,7 @@ impl<'a> BlockStream<'a> {
             state: BlockStreamState::Reading,
             block_index: 0,
             skip_first_block,
+            header: None,
         }
     }
 }
@@ -104,6 +108,10 @@ impl<'a> Stream for BlockStream<'a> {
                         self.client.pool.attach();
                     }
                     self.state = BlockStreamState::Finished;
+                    // No data block came: the column description is the result.
+                    if let Some(header) = self.header.take() {
+                        return Poll::Ready(Some(Ok(header)));
+                    }
                 }
                 Packet::ProfileInfo(_) | Packet::Progress(_) => {}
                 Packet::Exception(exception) => {
@@ -112,7 +120,14 @@ impl<'a> Stream for BlockStream<'a> {
                 }
                 Packet::Block(block) => {
                     self.block_index += 1;
-                    if (self.block_index > 1 || !self.skip_first_block) && !block.is_empty() {
+                    if !self.skip_first_block {
+                        if !block.is_empty() {
+                            return Poll::Ready(Some(Ok(block)));
+                        }
+                    } else if self.block_index == 1 {
+                        self.header = Some(block);
+                    } else if block.row_count() > 0 {
+                        self.header = None;
                         return Poll::Ready(Some(Ok(block)));
                     }
                 }
