@@ -36,7 +36,7 @@ pub(crate) mod chrono_datetime;
 mod chunk;
 mod column_data;
 mod concat;
-mod date;
+pub(crate) mod date;
 pub(crate) mod datetime64;
 pub(crate) mod decimal;
 mod enums;

@@ -112,6 +112,16 @@ impl LowCardinalityIndex {
         }
     }
 
+    /// The key at `index` at its own width, for checking it.
+    fn key(&self, index: usize) -> u64 {
+        match self {
+            LowCardinalityIndex::UInt8(ix) => u64::from(ix.get_by_index(index)),
+            LowCardinalityIndex::UInt16(ix) => u64::from(ix.get_by_index(index)),
+            LowCardinalityIndex::UInt32(ix) => u64::from(ix.get_by_index(index)),
+            LowCardinalityIndex::UInt64(ix) => ix.get_by_index(index),
+        }
+    }
+
     pub(crate) fn get_by_index(&self, index: usize) -> usize {
         match self {
             LowCardinalityIndex::UInt8(ix) => ix.get_by_index(index) as usize,
@@ -296,7 +306,19 @@ fn read_inner<R: ReadEx>(
     )?;
 
     let keys_rows: u64 = reader.read_scalar()?;
+    if keys_rows != size as u64 {
+        return Err(Error::Driver(DriverError::Deserialize(Cow::from(
+            "a LowCardinality column has another number of keys than rows",
+        ))));
+    }
     let keys = LowCardinalityIndex::load(reader, keys_rows as usize, index_type)?;
+    // The fast iterators index the dictionary with the keys directly.
+    let dictionary_len = inner.len() as u64;
+    if (0..keys.len()).any(|row| keys.key(row) >= dictionary_len) {
+        return Err(Error::Driver(DriverError::Deserialize(Cow::from(
+            "a LowCardinality key is outside its dictionary",
+        ))));
+    }
     assert_eq!(flags, keys.get_flags());
 
     Ok((inner, keys))

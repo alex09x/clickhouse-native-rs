@@ -15,6 +15,7 @@ use crate::{
     errors::{Error, FromSqlError, Result},
     types::{
         column::datetime64::to_datetime,
+        date_converter::days_to_date,
         decimal::Decimal,
         value::{decode_ipv4, decode_ipv6, AppDate, AppDateTime},
         DateTimeType, Enum16, Enum8, Int256, SqlType, UInt256, Value,
@@ -45,6 +46,8 @@ pub enum ValueRef<'a> {
     Float32(f32),
     Float64(f64),
     Date(u16),
+    /// Days since 1970-01-01, negative before it.
+    Date32(i32),
     DateTime(u32, Tz),
     DateTime64(i64, &'a (u32, Tz)),
     Nullable(Either<&'static SqlType, Box<ValueRef<'a>>>),
@@ -82,6 +85,7 @@ impl<'a> Hash for ValueRef<'a> {
             Self::UInt256(i) => i.hash(state),
             Self::Bool(b) => b.hash(state),
             Self::Date(d) => d.hash(state),
+            Self::Date32(d) => d.hash(state),
             Self::DateTime(t, _) => t.hash(state),
             // 0.0 and -0.0 are equal, so they hash alike.
             Self::Float32(f) => (if *f == 0.0 { 0 } else { f.to_bits() }).hash(state),
@@ -118,6 +122,7 @@ impl<'a> PartialEq for ValueRef<'a> {
             (ValueRef::Float32(a), ValueRef::Float32(b)) => *a == *b,
             (ValueRef::Float64(a), ValueRef::Float64(b)) => *a == *b,
             (ValueRef::Date(a), ValueRef::Date(b)) => *a == *b,
+            (ValueRef::Date32(a), ValueRef::Date32(b)) => *a == *b,
             (ValueRef::DateTime(a, tz_a), ValueRef::DateTime(b, tz_b)) => {
                 let time_a = tz_a.timestamp_opt(i64::from(*a), 0);
                 let time_b = tz_b.timestamp_opt(i64::from(*b), 0);
@@ -187,6 +192,11 @@ impl<'a> fmt::Display for ValueRef<'a> {
                     .unwrap();
                 fmt::Display::fmt(&date.format("%Y-%m-%d"), f)
             }
+            ValueRef::Date32(v) => match days_to_date(i64::from(*v)) {
+                Some(date) if f.alternate() => fmt::Display::fmt(&date, f),
+                Some(date) => fmt::Display::fmt(&date.format("%Y-%m-%d"), f),
+                None => write!(f, "Date32({v})"),
+            },
             ValueRef::DateTime(u, tz) if f.alternate() => {
                 let time = tz.timestamp_opt(i64::from(*u), 0).unwrap();
                 write!(f, "{}", time.to_rfc2822())
@@ -258,6 +268,7 @@ impl<'a> From<ValueRef<'a>> for SqlType {
             ValueRef::Float32(_) => SqlType::Float32,
             ValueRef::Float64(_) => SqlType::Float64,
             ValueRef::Date(_) => SqlType::Date,
+            ValueRef::Date32(_) => SqlType::Date32,
             ValueRef::DateTime(_, _) => SqlType::DateTime(DateTimeType::DateTime32),
             ValueRef::Nullable(u) => match u {
                 Either::Left(sql_type) => SqlType::Nullable(sql_type),
@@ -334,6 +345,7 @@ impl<'a> From<ValueRef<'a>> for Value {
             ValueRef::Float32(v) => Value::Float32(v),
             ValueRef::Float64(v) => Value::Float64(v),
             ValueRef::Date(v) => Value::Date(v),
+            ValueRef::Date32(v) => Value::Date32(v),
             ValueRef::DateTime(v, tz) => Value::DateTime(v, tz),
             ValueRef::Nullable(u) => match u {
                 Either::Left(sql_type) => Value::Nullable(Either::Left((sql_type.clone()).into())),
@@ -463,6 +475,7 @@ impl<'a> From<&'a Value> for ValueRef<'a> {
             Value::Float32(v) => ValueRef::Float32(*v),
             Value::Float64(v) => ValueRef::Float64(*v),
             Value::Date(v) => ValueRef::Date(*v),
+            Value::Date32(v) => ValueRef::Date32(*v),
             Value::DateTime(v, tz) => ValueRef::DateTime(*v, *tz),
             Value::DateTime64(v, params) => ValueRef::DateTime64(*v, params),
             Value::Nullable(u) => match u {
@@ -522,10 +535,10 @@ macro_rules! value_from {
 
 impl<'a> From<ValueRef<'a>> for AppDate {
     fn from(value: ValueRef<'a>) -> Self {
-        if let ValueRef::Date(v) = value {
-            return NaiveDate::from_ymd_opt(1970, 1, 1)
-                .map(|unix_epoch| unix_epoch + Duration::days(v.into()))
-                .unwrap();
+        match value {
+            ValueRef::Date(v) => return days_to_date(i64::from(v)).unwrap(),
+            ValueRef::Date32(v) => return days_to_date(i64::from(v)).unwrap(),
+            _ => {}
         }
         let from = format!("{}", SqlType::from(value.clone()));
         panic!("Can't convert ValueRef::{} into {}.", from, stringify!($t))

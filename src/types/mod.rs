@@ -335,6 +335,7 @@ pub enum SqlType {
     Float32,
     Float64,
     Date,
+    Date32,
     DateTime(DateTimeType),
     Ipv4,
     Ipv6,
@@ -397,6 +398,7 @@ impl SqlType {
             SqlType::String
                 | SqlType::FixedString(_)
                 | SqlType::Date
+                | SqlType::Date32
                 | SqlType::DateTime(_)
                 | SqlType::UInt8
                 | SqlType::UInt16
@@ -430,6 +432,7 @@ impl SqlType {
             SqlType::Float32 => "Float32".into(),
             SqlType::Float64 => "Float64".into(),
             SqlType::Date => "Date".into(),
+            SqlType::Date32 => "Date32".into(),
             SqlType::DateTime(DateTimeType::DateTime64(precision, tz)) => {
                 format!("DateTime64({precision}, '{tz:?}')").into()
             }

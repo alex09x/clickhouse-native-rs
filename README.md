@@ -46,7 +46,7 @@ use clickhouse_native_rs::{Block, Pool};
 * Float32, Float64
 * Decimal(P, S) with P up to 38 (Decimal32, Decimal64, Decimal128)
 * String, FixedString(N)
-* Date, DateTime, DateTime64
+* Date, Date32, DateTime, DateTime64
 * IPv4, IPv6, UUID
 * Enum8, Enum16
 * Nullable(T), Array(T), LowCardinality(T), Map(K, V), Tuple(T1, T2, ...) and named tuples

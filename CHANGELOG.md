@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.3.0 — 2026-11-28
+
+- `Date32` columns (days from 1900-01-01 to 2299-12-31) are read and written,
+  also `Nullable`, in arrays and as `LowCardinality`, into and from
+  `chrono::NaiveDate`, and through `iter::<NaiveDate>()` (#29).
+- Inserted `NaiveDate`s make a `Date32` column when one of them is outside
+  the range of `Date` (1970-01-01 to 2149-06-06), and a `Date` column
+  otherwise, as before; a `Date` column widens to a `Date32` one on insert,
+  and a `Date32` column goes into a `Date` one only when every date fits.
+  Such dates used to wrap around silently. A `NaiveDate` value in a row is
+  `Value::Date32` in the same case.
+  A `Map` whose keys or values only widen keeps the other side as it is
+  (`Map(Date, Date)` goes into `Map(Date, Date32)`).
+  `Block::push` rejects such a date for a `Date` column, also inside
+  `Nullable`, `Array`, `Map`, `Tuple` and `LowCardinality`, and a `Date32` day
+  chrono cannot hold.
+- `iter::<Vec<NaiveDate>>()` and `iter::<Option<NaiveDate>>()` read arrays
+  and nullables of `Date` and `Date32`; they failed with "unsupported
+  operation".
+- `iter::<NaiveDate>()` turns days into dates without the server's time
+  zone: on a server west of UTC it returned the day before.
+- A `LowCardinality` key outside its dictionary, or a key count other than
+  the row count, is an error when the column is read; the fast iterators
+  indexed the dictionary with the keys unchecked.
+
 ## 2.2.0 — 2026-11-28
 
 - `Tuple(T1, T2, ...)` and named `Tuple(a T1, b T2)` columns are read and

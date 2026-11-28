@@ -1,5 +1,5 @@
 use super::column_data::expect_type;
-use std::{fmt, ptr, sync::Arc};
+use std::{borrow::Cow, fmt, ptr, sync::Arc};
 
 use chrono::prelude::*;
 use chrono_tz::Tz;
@@ -7,17 +7,18 @@ use either::Either;
 
 use crate::{
     binary::{Encoder, ReadEx},
-    errors::Result,
+    errors::{DriverError, Error, Result},
     types::{
         column::{
             array::ArrayColumnData,
-            column_data::{BoxColumnData, ColumnData, LowCardinalityAccessor},
+            column_data::{ArcColumnData, BoxColumnData, ColumnData, LowCardinalityAccessor},
             datetime64::DEFAULT_TZ,
             list::List,
             nullable::NullableColumnData,
             numeric::save_data,
             ArcColumnWrapper, ColumnFrom, ColumnWrapper,
         },
+        date_converter::{date_days, days_to_date},
         DateConverter, Marshal, SqlType, StatBuffer, Unmarshal, Value, ValueRef,
     },
 };
@@ -70,25 +71,113 @@ where
     }
 }
 
+/// Whether a Date column (days 0 to 65535, 1970-01-01 to 2149-06-06) holds
+/// every one of `dates`; the others make a Date32 column.
+fn fit_date<'a>(mut dates: impl Iterator<Item = &'a NaiveDate>) -> bool {
+    dates.all(|date| u16::try_from(date_days(*date)).is_ok())
+}
+
+/// The value of `date` in a Date32 column when `wide`, else in a Date one.
+fn date_value(date: NaiveDate, wide: bool) -> Value {
+    let days = date_days(date);
+    if wide {
+        Value::Date32(days as i32)
+    } else {
+        Value::Date(days as u16)
+    }
+}
+
+/// An empty column of dates, Date32 when `wide`.
+fn date_column(wide: bool, capacity: usize) -> ArcColumnData {
+    if wide {
+        Arc::new(DateColumnData::<i32>::with_capacity(capacity, *DEFAULT_TZ))
+    } else {
+        Arc::new(DateColumnData::<u16>::with_capacity(capacity, *DEFAULT_TZ))
+    }
+}
+
+impl DateColumnData<i32> {
+    /// Loads Date32 days, which have to be dates chrono can hold: the
+    /// iterators hand them out as `NaiveDate`s.
+    pub(crate) fn load_date32<R: ReadEx>(reader: &mut R, size: usize, tz: Tz) -> Result<Self> {
+        let column = Self::load(reader, size, tz)?;
+        if (0..column.data.len()).any(|row| days_to_date(i64::from(column.data.at(row))).is_none())
+        {
+            return Err(Error::Driver(DriverError::Deserialize(Cow::from(
+                "a Date32 value is outside the range of dates",
+            ))));
+        }
+        Ok(column)
+    }
+}
+
+/// Whether a column of `sql_type` can hold a date.
+pub(crate) fn has_date(sql_type: &SqlType) -> bool {
+    match sql_type {
+        SqlType::Date | SqlType::Date32 => true,
+        SqlType::Nullable(inner)
+        | SqlType::Array(inner)
+        | SqlType::LowCardinality(inner)
+        | SqlType::SimpleAggregateFunction(_, inner) => has_date(inner),
+        SqlType::Map(keys, values) => has_date(keys) || has_date(values),
+        SqlType::Tuple(elements) => elements.iter().any(|(_, element)| has_date(element)),
+        _ => false,
+    }
+}
+
+/// Whether the dates in a `value` pushed into a column of `sql_type` can be
+/// stored there: a Date32 day fits a Date column only within its range, and
+/// a Date32 column only when chrono can hold it; also inside `Nullable`,
+/// `Array`, `Map`, `Tuple`, `LowCardinality` and `SimpleAggregateFunction`.
+pub(crate) fn dates_fit(sql_type: &SqlType, value: &Value) -> bool {
+    match (sql_type, value) {
+        (SqlType::Date, Value::Date32(days)) => u16::try_from(*days).is_ok(),
+        (SqlType::Date32, Value::Date32(days)) => days_to_date(i64::from(*days)).is_some(),
+        (SqlType::Nullable(_), Value::Nullable(Either::Left(_))) => true,
+        (SqlType::Nullable(inner), Value::Nullable(Either::Right(value))) => {
+            dates_fit(inner, value)
+        }
+        (SqlType::Nullable(inner) | SqlType::LowCardinality(inner), value) => {
+            dates_fit(inner, value)
+        }
+        (SqlType::SimpleAggregateFunction(_, inner), value) => dates_fit(inner, value),
+        (SqlType::Array(inner), Value::Array(_, values)) => {
+            values.iter().all(|value| dates_fit(inner, value))
+        }
+        (SqlType::Map(keys, values), Value::Map(_, _, entries)) => entries
+            .iter()
+            .all(|(key, value)| dates_fit(keys, key) && dates_fit(values, value)),
+        (SqlType::Tuple(elements), Value::Tuple(values)) => elements
+            .iter()
+            .zip(values.iter())
+            .all(|((_, element), value)| dates_fit(element, value)),
+        _ => true,
+    }
+}
+
 impl ColumnFrom for Vec<NaiveDate> {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
-        let mut data = List::<u16>::with_capacity(source.len());
-        for s in source {
-            data.push(u16::get_days(s));
+        let tz = *DEFAULT_TZ;
+        if fit_date(source.iter()) {
+            let data = source.into_iter().map(|d| date_days(d) as u16).collect();
+            W::wrap(DateColumnData::<u16> {
+                data: List::from_vec(data),
+                tz,
+            })
+        } else {
+            let data = source.into_iter().map(|d| date_days(d) as i32).collect();
+            W::wrap(DateColumnData::<i32> {
+                data: List::from_vec(data),
+                tz,
+            })
         }
-
-        let column: DateColumnData<u16> = DateColumnData {
-            data,
-            tz: *DEFAULT_TZ,
-        };
-        W::wrap(column)
     }
 }
 
 impl ColumnFrom for Vec<Vec<NaiveDate>> {
     fn column_from<W: ColumnWrapper>(source: Self) -> W::Wrapper {
-        let fake: Vec<NaiveDate> = Vec::with_capacity(source.len());
-        let inner = ColumnFrom::column_from::<ArcColumnWrapper>(fake);
+        let wide = !fit_date(source.iter().flatten());
+        let inner = date_column(wide, source.len());
         let sql_type = inner.sql_type();
 
         let mut data = ArrayColumnData {
@@ -97,12 +186,7 @@ impl ColumnFrom for Vec<Vec<NaiveDate>> {
         };
 
         for vs in source {
-            let mut inner = Vec::with_capacity(vs.len());
-            for v in vs {
-                let days = u16::get_days(v);
-                let value: Value = Value::Date(days);
-                inner.push(value);
-            }
+            let inner: Vec<Value> = vs.into_iter().map(|v| date_value(v, wide)).collect();
             data.push(Value::Array(sql_type.clone().into(), Arc::new(inner)));
         }
 
@@ -136,8 +220,9 @@ impl ColumnFrom for Vec<Vec<DateTime<Tz>>> {
 
 impl ColumnFrom for Vec<Option<NaiveDate>> {
     fn column_from<W: ColumnWrapper>(source: Self) -> <W as ColumnWrapper>::Wrapper {
-        let fake: Vec<NaiveDate> = Vec::with_capacity(source.len());
-        let inner = ColumnFrom::column_from::<ArcColumnWrapper>(fake);
+        let wide = !fit_date(source.iter().flatten());
+        let inner = date_column(wide, source.len());
+        let null_type: &'static SqlType = inner.sql_type().into();
 
         let mut data = NullableColumnData {
             inner,
@@ -146,10 +231,9 @@ impl ColumnFrom for Vec<Option<NaiveDate>> {
 
         for value in source {
             match value {
-                None => data.push(Value::Nullable(Either::Left(SqlType::Date.into()))),
+                None => data.push(Value::Nullable(Either::Left(null_type))),
                 Some(d) => {
-                    let days = u16::get_days(d);
-                    let value = Value::Date(days);
+                    let value = date_value(d, wide);
                     data.push(Value::Nullable(Either::Right(Box::new(value))))
                 }
             }
@@ -249,6 +333,34 @@ where
         }
     }
 
+    /// Date widens to Date32, and Date32 narrows to Date when every date fits.
+    fn cast_to(&self, _this: &ArcColumnData, target: &SqlType) -> Option<ArcColumnData> {
+        let days = (0..self.len()).map(|i| match self.at(i) {
+            ValueRef::Date(days) => Some(i64::from(days)),
+            ValueRef::Date32(days) => Some(i64::from(days)),
+            _ => None,
+        });
+        match (T::date_type(), target) {
+            (SqlType::Date, SqlType::Date32) => {
+                let data = days.map(|d| d.map(|d| d as i32)).collect::<Option<_>>()?;
+                Some(Arc::new(DateColumnData::<i32> {
+                    data: List::from_vec(data),
+                    tz: self.tz,
+                }))
+            }
+            (SqlType::Date32, SqlType::Date) => {
+                let data = days
+                    .map(|d| d.and_then(|d| u16::try_from(d).ok()))
+                    .collect::<Option<_>>()?;
+                Some(Arc::new(DateColumnData::<u16> {
+                    data: List::from_vec(data),
+                    tz: self.tz,
+                }))
+            }
+            _ => None,
+        }
+    }
+
     fn get_timezone(&self) -> Option<Tz> {
         Some(self.tz)
     }
@@ -302,5 +414,65 @@ mod test {
             .with_ymd_and_hms(2016, 10, 22, 12, 0, 0)
             .unwrap()]);
         assert_eq!(format!("{}", column.at(0)), "2016-10-22 12:00:00");
+    }
+
+    #[test]
+    fn test_dates_are_calendar_days() {
+        use crate::types::{column::Column, Simple};
+
+        // A Date read from a server west of UTC is still the same day.
+        let column: Column<Simple> = Column {
+            name: String::new(),
+            data: Arc::new(DateColumnData::<u16> {
+                data: List::from_vec(vec![0, 20_420]),
+                tz: chrono_tz::America::New_York,
+            }),
+            _marker: std::marker::PhantomData,
+        };
+        let dates: Vec<NaiveDate> = column.iter::<NaiveDate>().unwrap().collect();
+        assert_eq!(
+            dates,
+            [
+                NaiveDate::from_ymd_opt(1970, 1, 1).unwrap(),
+                NaiveDate::from_ymd_opt(2025, 11, 28).unwrap()
+            ]
+        );
+    }
+
+    #[test]
+    fn test_dates_that_do_not_fit() {
+        use crate::{
+            row,
+            types::{Block, FromSql, Simple},
+        };
+
+        // An array element chrono cannot hold is an error, not a panic.
+        let array = ValueRef::Array(&SqlType::Date32, Arc::new(vec![ValueRef::Date32(i32::MAX)]));
+        assert!(Vec::<NaiveDate>::from_sql(array).is_err());
+
+        // A Date column made by a first row does not take a date before 1970.
+        let mut block = Block::<Simple>::new();
+        let date = |y| NaiveDate::from_ymd_opt(y, 1, 1).unwrap();
+        block.push(row! { d: date(2000) }).unwrap();
+        assert!(block.push(row! { d: date(1969) }).is_err());
+        // A Date32 value that fits goes into it.
+        block
+            .push(vec![("d".to_string(), Value::Date32(0))])
+            .unwrap();
+        assert_eq!(block.row_count(), 2);
+
+        // Nested too: a tuple element, and a map of dates, whose type says Date.
+        let mut block = Block::<Simple>::new();
+        block.push(row! { t: (date(2000), 1_u8) }).unwrap();
+        assert!(block.push(row! { t: (date(1969), 2_u8) }).is_err());
+        let map = std::collections::HashMap::from([("k".to_string(), date(1969))]);
+        assert!(Block::<Simple>::new().push(row! { m: map }).is_err());
+
+        // A Date32 day chrono cannot hold does not go in at all.
+        let mut block = Block::<Simple>::new();
+        block.push(row! { d: date(1960) }).unwrap();
+        assert!(block
+            .push(vec![("d".to_string(), Value::Date32(i32::MAX))])
+            .is_err());
     }
 }

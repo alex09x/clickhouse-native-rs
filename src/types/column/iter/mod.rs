@@ -21,6 +21,7 @@ use crate::{
             low_cardinality::{LowCardinalityIndex, LowCardinalityInternals},
             StringPool,
         },
+        date_converter::days_to_date,
         decimal::NoBits,
         Column, ColumnType, Complex, Decimal, Int256, Simple, SqlType, UInt256,
     },
@@ -187,10 +188,11 @@ pub struct UuidIterator<'a> {
 
 pub struct DateIterator<'a> {
     lc_index: Option<*const LowCardinalityIndex>,
-    ptr: *const u16,
+    /// The days: `u16` for Date, `i32` for Date32 when `wide`.
+    ptr: *const u8,
+    wide: bool,
     index: usize,
     len: usize,
-    tz: Tz,
     _marker: marker::PhantomData<&'a ()>,
 }
 
@@ -459,14 +461,20 @@ impl<'a> DateIterator<'a> {
             .map(|ix| unsafe { (*ix).get_by_index(self.index) })
             .unwrap_or(self.index);
 
-        let current_value = *self.ptr.add(index);
+        let days = if self.wide {
+            i64::from((self.ptr as *const i32).add(index).read_unaligned())
+        } else {
+            i64::from((self.ptr as *const u16).add(index).read_unaligned())
+        };
         self.index += 1;
 
-        let time = self
-            .tz
-            .timestamp_opt(i64::from(current_value) * 24 * 3600, 0)
-            .unwrap();
-        time.date_naive()
+        // Calendar days, not instants: no time zone applies. A Date32 column
+        // read from the server holds dates chrono can represent.
+        days_to_date(days).unwrap_or(if days < 0 {
+            NaiveDate::MIN
+        } else {
+            NaiveDate::MAX
+        })
     }
 
     #[inline(always)]
@@ -1168,7 +1176,7 @@ impl<'a> Iterable<'a, Simple> for NaiveDate {
         let len;
         let lc_index;
         match column_type {
-            SqlType::LowCardinality(SqlType::Date) => {
+            SqlType::LowCardinality(SqlType::Date | SqlType::Date32) => {
                 let mut lc_inter = LowCardinalityInternals::default();
                 dt_inter = DateTimeInternals::default();
                 unsafe {
@@ -1178,7 +1186,7 @@ impl<'a> Iterable<'a, Simple> for NaiveDate {
                 }
                 lc_index = Some(lc_inter.index);
             }
-            SqlType::Date => {
+            SqlType::Date | SqlType::Date32 => {
                 dt_inter = date_iter(column, props, &column_type)?;
                 len = dt_inter.len;
                 lc_index = None;
@@ -1191,12 +1199,16 @@ impl<'a> Iterable<'a, Simple> for NaiveDate {
                 }));
             }
         };
+        let wide = matches!(
+            column_type,
+            SqlType::Date32 | SqlType::LowCardinality(SqlType::Date32)
+        );
         Ok(DateIterator {
             lc_index,
             index: 0,
-            ptr: dt_inter.begin as *const u16,
+            ptr: dt_inter.begin as *const u8,
+            wide,
             len,
-            tz: dt_inter.tz,
             _marker: marker::PhantomData,
         })
     }

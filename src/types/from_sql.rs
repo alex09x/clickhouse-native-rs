@@ -11,6 +11,7 @@ use crate::{
     errors::{Error, FromSqlError, Result},
     types::{
         column::datetime64::to_datetime,
+        date_converter::days_to_date,
         value::{decode_ipv4, decode_ipv6},
         Decimal, Enum16, Enum8, Int256, SqlType, UInt256, ValueRef,
     },
@@ -233,7 +234,7 @@ from_sql_vec_impl! {
     String: SqlType::String | SqlType::LowCardinality(SqlType::String | SqlType::FixedString(_)) => |r| r.as_string(),
     &'a [u8]: SqlType::String | SqlType::LowCardinality(SqlType::String | SqlType::FixedString(_)) => |r| r.as_bytes(),
     Vec<u8>: SqlType::String | SqlType::LowCardinality(SqlType::String | SqlType::FixedString(_)) => |r| r.as_bytes().map(<[u8]>::to_vec),
-    NaiveDate: SqlType::Date | SqlType::LowCardinality(SqlType::Date) => |r| Ok(r.into()),
+    NaiveDate: SqlType::Date | SqlType::Date32 | SqlType::LowCardinality(SqlType::Date | SqlType::Date32) => NaiveDate::from_sql,
     DateTime<Tz>: SqlType::DateTime(_) | SqlType::LowCardinality(SqlType::DateTime(_)) => |r| Ok(r.into()),
     Enum8: SqlType::Enum8(_) => |r| Ok(r.into()),
     Enum16: SqlType::Enum16(_) => |r| Ok(r.into())
@@ -329,6 +330,9 @@ impl<'a> FromSql<'a> for NaiveDate {
             ValueRef::Date(v) => NaiveDate::from_ymd_opt(1970, 1, 1)
                 .map(|unix_epoch| unix_epoch + Duration::days(v.into()))
                 .ok_or(Error::FromSql(FromSqlError::OutOfRange)),
+            ValueRef::Date32(v) => {
+                days_to_date(i64::from(v)).ok_or(Error::FromSql(FromSqlError::OutOfRange))
+            }
             _ => {
                 let from = SqlType::from(value).to_string();
                 Err(Error::FromSql(FromSqlError::InvalidType {

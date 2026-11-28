@@ -6,7 +6,7 @@ use chrono_tz::Tz;
 
 use crate::{
     binary::{Encoder, ReadEx},
-    errors::Result,
+    errors::{Error, FromSqlError, Result},
     types::{
         column::{
             column_data::{ArcColumnData, BoxColumnData},
@@ -127,6 +127,20 @@ impl ColumnData for ArrayColumnData {
         } else {
             self.inner.get_internal(pointers, level, props, expected)
         }
+    }
+
+    /// The structures are filled by the nodes below, as the dates of an array.
+    unsafe fn get_internals(
+        &self,
+        data_ptr: *mut (),
+        level: u8,
+        props: u32,
+        expected: &SqlType,
+    ) -> Result<()> {
+        if level == self.sql_type().level() {
+            return Err(Error::FromSql(FromSqlError::UnsupportedOperation));
+        }
+        self.inner.get_internals(data_ptr, level, props, expected)
     }
 
     fn cast_to(&self, _this: &ArcColumnData, target: &SqlType) -> Option<ArcColumnData> {
