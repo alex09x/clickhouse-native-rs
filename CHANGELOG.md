@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.10.0 — 2026-11-28
+
+- A query after a server error on the same handle no longer panics (#50). A
+  `SELECT` the server answered with an exception, before or after some
+  data, left the handle detached from its pool, and the next query panicked
+  in `PoolBinding::detach` ("entered unreachable code"). The handle now goes
+  back to its pool and the next query opens a new connection at once, as
+  after an error of `execute`; the same when the server closes the
+  connection in the middle of a result. With `ping_before_query=false` a
+  handle without a connection opens one before the query too, instead of
+  failing (and, for `query`, being left detached).
+
 ## 2.9.0 — 2026-11-28
 
 - Query parameters (#34): `Query::param(name, value)` binds the value of a
