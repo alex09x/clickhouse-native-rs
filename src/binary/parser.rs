@@ -8,7 +8,7 @@ use crate::{
     client_info,
     errors::{DriverError, Error, Result, ServerError},
     io::transport::TransportInfo,
-    types::{Block, Packet, ProfileInfo, Progress, ServerInfo, TableColumns},
+    types::{block::compressed, Block, Packet, ProfileInfo, Progress, ServerInfo, TableColumns},
 };
 
 /// The first byte of an HTTP response ("H"), never a native packet type.
@@ -55,7 +55,7 @@ impl<'i, T: Read> Parser<'i, T> {
             protocol::SERVER_PONG => self.parse_pong(),
             protocol::SERVER_PROGRESS => self.parse_progress(revision)?,
             protocol::SERVER_PROFILE_INFO => self.parse_profile_info(revision)?,
-            protocol::SERVER_TABLE_COLUMNS => self.parse_table_columns()?,
+            protocol::SERVER_TABLE_COLUMNS => self.parse_table_columns(revision)?,
             protocol::SERVER_EXCEPTION => self.parse_exception()?,
             protocol::SERVER_DATA | protocol::SERVER_TOTALS | protocol::SERVER_EXTREMES => {
                 self.parse_block(revision)?
@@ -107,11 +107,13 @@ impl<'i, T: Read> Parser<'i, T> {
         }
     }
 
-    /// A Log or ProfileEvents block: never compressed at this revision.
+    /// A Log or ProfileEvents block: compressed as data blocks are from 54481.
     fn skip_service_block(&mut self, revision: u64) -> Result<()> {
         let tz = self.info.timezone.unwrap_or(Tz::UTC);
+        let compress = self.info.compress
+            && revision >= protocol::DBMS_MIN_REVISION_WITH_COMPRESSED_LOGS_PROFILE_EVENTS_COLUMNS;
         self.reader.skip_string()?;
-        Block::load(&mut self.reader, tz, false, revision)?;
+        Block::load(&mut self.reader, tz, compress, revision)?;
         Ok(())
     }
 
@@ -280,10 +282,20 @@ impl<'i, T: Read> Parser<'i, T> {
         Ok(info)
     }
 
-    fn parse_table_columns(&mut self) -> Result<Packet<()>> {
+    /// The table's name and columns, in a compressed frame of their own from
+    /// 54481 when the connection compresses.
+    fn parse_table_columns(&mut self, revision: u64) -> Result<Packet<()>> {
+        let compressed = self.info.compress
+            && revision >= protocol::DBMS_MIN_REVISION_WITH_COMPRESSED_LOGS_PROFILE_EVENTS_COLUMNS;
+        let (table_name, columns) = if compressed {
+            let mut reader = compressed::make(&mut self.reader);
+            (reader.read_string()?, reader.read_string()?)
+        } else {
+            (self.reader.read_string()?, self.reader.read_string()?)
+        };
         let table_columns = Packet::TableColumns(TableColumns {
-            table_name: self.reader.read_string()?,
-            columns: self.reader.read_string()?,
+            table_name,
+            columns,
         });
 
         trace!("table_columns: {:?}", table_columns);
@@ -313,6 +325,7 @@ mod test {
     use std::io::Cursor;
 
     use super::*;
+    use crate::types::Compression;
 
     fn parse(bytes: &[u8]) -> Result<Packet<()>> {
         let info = TransportInfo {
@@ -342,10 +355,9 @@ mod test {
         assert!(parse(b"HT").unwrap_err().is_would_block());
     }
 
-    /// A ProfileEvents or Log packet: uvarint type, empty name, a block that
-    /// is never compressed.
-    fn service_packet(kind: u64) -> Vec<u8> {
-        use crate::{binary::Encoder, types::Compression};
+    /// A ProfileEvents or Log packet: uvarint type, empty name, a block.
+    fn service_packet(kind: u64, compression: Compression) -> Vec<u8> {
+        use crate::binary::Encoder;
 
         let block = Block::new()
             .column("name", vec!["SelectedRows"])
@@ -353,26 +365,39 @@ mod test {
         let mut encoder = Encoder::new();
         encoder.uvarint(kind);
         encoder.string("");
-        block.write(&mut encoder, Compression::None).unwrap();
+        block.write(&mut encoder, compression).unwrap();
         encoder.get_buffer()
     }
 
     #[test]
     fn test_logs_and_profile_events_are_skipped() {
+        // With compression on, they are compressed from 54481, plain before.
+        for (revision, compression) in [
+            (crate::client_info::CLICK_HOUSE_REVISION, Compression::Lz4),
+            (54480, Compression::None),
+        ] {
+            let info = TransportInfo {
+                timezone: Some(Tz::UTC),
+                revision,
+                compress: true,
+            };
+            let mut bytes = service_packet(protocol::SERVER_PROFILE_EVENTS, compression);
+            bytes.extend(service_packet(protocol::SERVER_LOG, compression));
+            bytes.push(protocol::SERVER_PONG as u8);
+            let packet = Parser::new(Cursor::new(&bytes[..]), &info).parse_packet(revision);
+            assert!(
+                matches!(packet, Ok(Packet::Pong(()))),
+                "{revision}: {packet:?}"
+            );
+        }
+
+        // A service packet alone waits for the packet after it.
         let info = TransportInfo {
             timezone: Some(Tz::UTC),
             revision: crate::client_info::CLICK_HOUSE_REVISION,
-            // Data blocks are compressed; these are not.
-            compress: true,
+            compress: false,
         };
-        let mut bytes = service_packet(protocol::SERVER_PROFILE_EVENTS);
-        bytes.extend(service_packet(protocol::SERVER_LOG));
-        bytes.push(protocol::SERVER_PONG as u8);
-        let packet = Parser::new(Cursor::new(&bytes[..]), &info).parse_packet(info.revision);
-        assert!(matches!(packet, Ok(Packet::Pong(()))), "{packet:?}");
-
-        // A service packet alone waits for the packet after it.
-        let bytes = service_packet(protocol::SERVER_PROFILE_EVENTS);
+        let bytes = service_packet(protocol::SERVER_PROFILE_EVENTS, Compression::None);
         let packet = Parser::new(Cursor::new(&bytes[..]), &info).parse_packet(info.revision);
         assert!(packet.unwrap_err().is_would_block());
     }

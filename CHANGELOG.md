@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.14.0 — 2026-11-28
+
+- The client speaks protocol revision 54481 (was 54480; part of #54). On a
+  compressed connection the server now compresses Log and ProfileEvents
+  blocks and the TableColumns packet (the table's name and columns, which
+  every INSERT gets) like data blocks, and the client reads them so.
+
 ## 2.13.0 — 2026-11-28
 
 - The reader no longer trusts the lengths and varints the server sends

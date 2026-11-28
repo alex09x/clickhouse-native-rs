@@ -24,7 +24,7 @@ pub(crate) use self::{
 mod block_info;
 mod builder;
 mod chunk_iterator;
-mod compressed;
+pub(crate) mod compressed;
 mod compression;
 mod row;
 
