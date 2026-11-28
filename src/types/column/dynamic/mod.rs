@@ -12,8 +12,9 @@
 //! type, or NULL. A block's column names its types in its state prefix
 //! (version 2 from revision 54473: the number of types and their names; 1
 //! before, with the most types first), and its data is a Variant of those
-//! types and `SharedVariant`, the values of types past the limit, each
-//! written with its type in binary, which this client does not read.
+//! types and `SharedVariant`, the values of types past the limit, each a
+//! string of its type and value in binary, which are read into alternatives
+//! of their types (`binary_value`).
 //!
 //! The types come in the prefix and the data needs them, so reading the
 //! prefix gives the column a resolved type name, `Dynamic@N@Variant(...)`

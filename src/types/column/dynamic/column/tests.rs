@@ -83,21 +83,50 @@ fn test_structure_load_and_save() {
 }
 
 #[test]
-fn test_values_in_the_shared_variant_are_an_error() {
+fn test_values_in_the_shared_variant_take_their_types() {
+    // Rows 5 (Int64, past the limit), 'u' (UInt8 alternative) and NULL in
+    // the shared variant, of Variant(SharedVariant, UInt8).
+    let mut shared = vec![0x0A_u8];
+    shared.extend(5_i64.to_le_bytes());
+    let mut encoder = Encoder::new();
+    encoder.write_bytes(&[0, 1, 0]);
+    encoder.byte_string(&shared);
+    encoder.byte_string([0x00]);
+    encoder.write(7_u8);
+    let input = encoder.get_buffer();
+    let column = DynamicColumnData::load(
+        &mut Cursor::new(&input[..]),
+        None,
+        "Variant(SharedVariant, UInt8)",
+        3,
+        Tz::UTC,
+    )
+    .unwrap();
+    assert_eq!(texts(&column), ["5", "7", "NULL"]);
+    // Written back as a Dynamic of both types, the shared variant empty.
+    let expected = bytes(
+        &["Int64", "UInt8"],
+        &[0, 2, NULL_DISCRIMINATOR],
+        |encoder| {
+            encoder.write(5_i64);
+            encoder.write(7_u8);
+        },
+    );
+    assert_eq!(written(&column), expected);
+
+    // A value that is not one is an error.
     let mut encoder = Encoder::new();
     encoder.write_bytes(&[0]);
     encoder.string("\x0a\x05");
     let input = encoder.get_buffer();
-    let err = DynamicColumnData::load(
+    assert!(DynamicColumnData::load(
         &mut Cursor::new(&input[..]),
         None,
         "Variant(SharedVariant)",
         1,
         Tz::UTC,
     )
-    .err()
-    .expect("a shared variant value");
-    assert!(err.to_string().contains("shared variant"), "{err}");
+    .is_err());
 }
 
 #[test]

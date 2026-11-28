@@ -22,6 +22,7 @@ use crate::{
     errors::{DriverError, Error, Result},
     types::{
         column::{
+            binary_value::{read_dynamic_value, Typed, Types},
             column_data::{ArcColumnData, BoxColumnData, ColumnData},
             variant::{name_order, parse_variant_type, widened, VariantColumnData},
         },
@@ -39,7 +40,9 @@ pub(crate) struct DynamicColumnData {
 
 impl DynamicColumnData {
     /// Loads the data of a resolved Dynamic: its Variant, whose
-    /// `SharedVariant` holds strings, and none of them.
+    /// `SharedVariant` holds the values of the types past its limit, each a
+    /// string of its type and value in binary. Those are put in alternatives
+    /// of their types, so that the column holds none.
     pub(crate) fn load<R: ReadEx>(
         reader: &mut R,
         limit: Option<usize>,
@@ -52,17 +55,6 @@ impl DynamicColumnData {
                 format!("a Dynamic of {variant_type}").into(),
             ))
         })?;
-        // The values past the limit are refused before their bytes are read.
-        let shared = |name: &str, rows: usize| {
-            if name == SHARED_VARIANT && rows > 0 {
-                return Err(Error::Driver(DriverError::Deserialize(
-                    "values of a Dynamic column past its limit of types (its shared variant) \
-                     are not supported"
-                        .into(),
-                )));
-            }
-            Ok(())
-        };
         let load_type = |name| {
             if name == SHARED_VARIANT {
                 "String"
@@ -70,8 +62,33 @@ impl DynamicColumnData {
                 name
             }
         };
-        let variant = VariantColumnData::load_as(reader, names, size, tz, load_type, shared)?;
+        let mut variant =
+            VariantColumnData::load_as(reader, names, size, tz, load_type, |_, _| Ok(()))?;
+        if let Some(shared) = variant.alternative_of_name(SHARED_VARIANT) {
+            if variant.alternative_rows(shared) > 0 {
+                let mut types = Types::new(tz);
+                variant =
+                    variant.spread(shared, tz, |bytes| read_dynamic_value(bytes, &mut types))?;
+            }
+        }
         Ok(DynamicColumnData { variant, limit, tz })
+    }
+
+    /// Appends a value of the type named, or NULL for `None`; a type it has
+    /// no alternative of becomes one.
+    pub(crate) fn push_typed(&mut self, value: Typed) -> Result<()> {
+        let Some((name, sql_type, value)) = value else {
+            self.variant.push_null();
+            return Ok(());
+        };
+        let index = match self.variant.alternative_of_name(&name) {
+            Some(index) => index,
+            None => self
+                .variant
+                .add_named_alternative(name, sql_type, self.tz)?,
+        };
+        self.variant.push_to(index, value);
+        Ok(())
     }
 
     /// A column of no rows and no types yet.

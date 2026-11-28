@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.23.0 — 2026-11-28
+
+- The values past the limits of Dynamic and JSON columns are read (#71).
+  The server keeps the values of a Dynamic's types past `max_types` in its
+  shared variant, and a JSON's paths past `max_dynamic_paths` in its shared
+  data, each value as its type in binary (`encodeDataType`) and then the
+  value in its binary form; a block with them was an error until now.
+  - The types are decoded with the names the server gives them, and the
+    values as the client's columns hold them: numbers, Bool, strings,
+    FixedString, dates and times with their zones and precisions, enums,
+    decimals, UUID, IPv4/IPv6, Array, Tuple, Map, Nullable, LowCardinality,
+    Variant, Dynamic, JSON and the geo types.
+  - A Dynamic's values go into alternatives of their types, and a JSON's
+    shared paths become dynamic paths of their own; written back, they are
+    ordinary types and paths, and the server applies its limits again.
+  - On the wire: the shared variant's strings follow the column's layout (a
+    size stream from revision 54492), while the shared data's paths and
+    values come after their lengths at every revision.
+  - The column's own types keep their columns as they came; only the
+    shared rows go into new alternatives. A Dynamic holds at most 254 types
+    once they are spread, and a block may spread at most 2^26 rows of JSON
+    paths; past either the block is an error. A Variant value inside a
+    shared value goes into the alternative of its value's type.
+
 ## 2.22.1 — 2026-11-28
 
 - The package holds `benches/trades.rs` again (#69). Since 1.3.0 the

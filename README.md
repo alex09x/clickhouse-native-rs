@@ -60,11 +60,11 @@ use clickhouse_native_rs::{Block, Pool};
   one), or as read
 * Dynamic, Dynamic(max_types=N): a value of any type or NULL, read as an `Option` of
   the row's type; inserted from a column of one type (or a Nullable of one), a
-  Variant, or as read. Values past the limit of types (the server's shared variant)
-  are not read
+  Variant, or as read; also the values past the limit of types (the server's shared
+  variant)
 * JSON, JSON(...): an object of paths and values, read as `Value::Json` or as JSON text
-  into a `String`; inserted from JSON texts, or as read. Paths past the limit of
-  dynamic paths (the server's shared data) are not read
+  into a `String`; inserted from JSON texts, or as read; also the paths past the limit
+  of dynamic paths (the server's shared data)
 
 ## Connection URL
 
