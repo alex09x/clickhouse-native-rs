@@ -380,6 +380,9 @@ pub enum SqlType {
     /// as a `DateTime`), and the Variant is named and written in the order of
     /// those names, as the server reads it.
     Variant(Vec<(String, &'static SqlType)>),
+    /// A value of any type, or NULL, with the limit of types of
+    /// `Dynamic(max_types=N)`. Its column names the types of its values.
+    Dynamic(Option<usize>),
 }
 
 lazy_static! {
@@ -514,6 +517,8 @@ impl SqlType {
                 names.sort_unstable();
                 format!("Variant({})", names.join(", ")).into()
             }
+            SqlType::Dynamic(None) => "Dynamic".into(),
+            SqlType::Dynamic(Some(limit)) => format!("Dynamic(max_types={limit})").into(),
         }
     }
 

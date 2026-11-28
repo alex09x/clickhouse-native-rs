@@ -1,5 +1,34 @@
 # Changelog
 
+## 2.21.0 — 2026-11-28
+
+- `Dynamic` and `Dynamic(max_types=N)` columns (#38), `SqlType::Dynamic`:
+  - A row holds a value of any type, or NULL. It is read as an `Option` of
+    the row's type, as a Variant row is; a row of another type is a
+    conversion error. Dynamics in arrays, maps and tuples are read too.
+  - A block read from the server is written back with the types of its
+    values. A column of one type (or a Nullable of one), a Variant (its
+    alternatives become the types) or a Dynamic of another limit is
+    inserted into a Dynamic column.
+  - Replicated (JOIN) and other gathered Dynamic columns are picked type by
+    type, and a Dynamic block that arrives in parts is walked like any
+    other.
+  - The Native form: in the state prefix, the structure version (2 from
+    revision 54473, 1 before), the number of types and their names; then the
+    data of a Variant of those types and `SharedVariant`, whose discriminators
+    follow the order of the names.
+  - A Dynamic in a type of a Dynamic or an alternative of a Variant
+    (`Array(Dynamic)`) has its structure in the prefix of the outer one; it is
+    read and written too, and the type keeps the name the server gave it.
+  - Inserts go with structure version 1 to servers before revision 54473;
+    names in a structure that are not one type each are an error.
+  - Not read, and an error that says so: the values past the limit of
+    types, which the server keeps in the shared variant with their types in
+    binary, and the flattened structure of
+    `output_format_native_use_flattened_dynamic_and_json_serialization`.
+- A column writes its own state prefixes (a Dynamic's names its types), and
+  reading the prefixes gives the type its data is read by.
+
 ## 2.20.0 — 2026-11-28
 
 - An insert of more than 1,048,576 rows with an Array or Map column sent the

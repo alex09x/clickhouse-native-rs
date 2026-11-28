@@ -38,6 +38,10 @@ impl NullableColumnData {
 }
 
 impl ColumnData for NullableColumnData {
+    fn save_prefix(&self, encoder: &mut Encoder) {
+        self.inner.save_prefix(encoder);
+    }
+
     fn sql_type(&self) -> SqlType {
         let inner_type = self.inner.sql_type();
         SqlType::Nullable(inner_type.into())

@@ -58,6 +58,10 @@ use clickhouse_native_rs::{Block, Pool};
 * Variant(T1, T2, ...): a value of one of the types or NULL, read as an `Option` of
   the row's type; inserted from a column of one of the types (or a Nullable of
   one), or as read
+* Dynamic, Dynamic(max_types=N): a value of any type or NULL, read as an `Option` of
+  the row's type; inserted from a column of one type (or a Nullable of one), a
+  Variant, or as read. Values past the limit of types (the server's shared variant)
+  are not read
 
 ## Connection URL
 

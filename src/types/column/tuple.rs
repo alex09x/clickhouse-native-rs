@@ -64,6 +64,12 @@ impl TupleColumnData {
 }
 
 impl ColumnData for TupleColumnData {
+    fn save_prefix(&self, encoder: &mut Encoder) {
+        for element in &self.elements {
+            element.save_prefix(encoder);
+        }
+    }
+
     fn sql_type(&self) -> SqlType {
         SqlType::Tuple(
             self.names
@@ -210,7 +216,7 @@ pub(crate) fn split_top_level(body: &str) -> Option<Vec<&str>> {
 
 /// `a UInt8`, `` `a b` UInt8 `` or `UInt8`. An unnamed element type has no
 /// space before its first parenthesis, a named one has its name there.
-fn parse_element(element: &str) -> Option<(Option<&str>, &str)> {
+pub(crate) fn parse_element(element: &str) -> Option<(Option<&str>, &str)> {
     if let Some(rest) = element.strip_prefix('`') {
         let mut escaped = false;
         let end = rest.char_indices().find_map(|(pos, c)| {

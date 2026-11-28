@@ -30,6 +30,7 @@ use crate::{
     types::{
         block::BlockInfo,
         column::{
+            dynamic::{parse_dynamic_type, parse_resolved_dynamic, SHARED_VARIANT},
             factory::{
                 parse_array_type, parse_date_time, parse_date_time64, parse_decimal,
                 parse_decimal256, parse_enum16, parse_enum8, parse_fixed_string,
@@ -41,9 +42,9 @@ use crate::{
                 HAS_ADDITIONAL_KEYS_BIT, INDEX_TYPE_MASK, NEED_GLOBAL_DICTIONARY_BIT,
             },
             sparse::{tuple_elements, Kinds, END_OF_GRANULE},
-            state_prefix::LOW_CARDINALITY_VERSION,
+            state_prefix::read_state_prefix,
             tuple::{parse_tuple_type, POINT},
-            variant::{parse_variant_type, BASIC_DISCRIMINATORS, NULL_DISCRIMINATOR},
+            variant::{parse_variant_type, NULL_DISCRIMINATOR},
         },
         decimal::NoBits,
         IntervalKind,
@@ -231,47 +232,13 @@ fn column(bytes: &[u8], start: usize, rows: usize, revision: u64, scans: &mut Sc
     if rows == 0 {
         return data(bytes, pos, &type_name, 0, size_stream, scans);
     }
-    // Each prefix as it comes: one the reader rejects is its to report.
-    let mut expected = Vec::new();
-    state_prefixes(&type_name, &mut expected);
-    let mut pos = pos;
-    for value in expected {
-        let end = need(bytes, pos, 8)?;
-        if u64_at(bytes, pos) != value {
-            return Err(Stop::Unknown);
-        }
-        pos = end;
-    }
+    // The prefixes as the reader reads them: one it rejects is its to report,
+    // and a Dynamic's names the types its data is walked by.
+    let type_name = read_state_prefix(&mut cursor, &type_name).map_err(stop)?;
+    let pos = cursor.position() as usize;
     match &kinds {
         Some(kinds) => special(bytes, pos, &type_name, rows, size_stream, kinds, scans),
         None => data(bytes, pos, &type_name, rows, size_stream, scans),
-    }
-}
-
-/// The state prefixes of a column, as `read_state_prefix` reads them, by the
-/// value each must have: the key version of a LowCardinality, the
-/// discriminators' mode of a Variant before those of its alternatives.
-fn state_prefixes(type_name: &str, expected: &mut Vec<u64>) {
-    if parse_low_cardinality(type_name).is_some() {
-        expected.push(LOW_CARDINALITY_VERSION);
-    } else if let Some(inner) = parse_nullable_type(type_name) {
-        state_prefixes(inner, expected);
-    } else if let Some(inner) = parse_array_type(type_name) {
-        state_prefixes(inner, expected);
-    } else if let Some((keys, values)) = parse_map_type(type_name) {
-        state_prefixes(keys, expected);
-        state_prefixes(values, expected);
-    } else if let Some((_, inner)) = parse_simple_agg_fun(type_name) {
-        state_prefixes(inner, expected);
-    } else if let Some(elements) = parse_tuple_type(type_name) {
-        for (_, element) in elements {
-            state_prefixes(element, expected);
-        }
-    } else if let Some(types) = parse_variant_type(type_name) {
-        expected.push(BASIC_DISCRIMINATORS);
-        for variant in types {
-            state_prefixes(variant, expected);
-        }
     }
 }
 
@@ -469,15 +436,22 @@ fn data(
     if let Some(type_name) = geo {
         return data(bytes, pos, type_name, rows, size_stream, scans);
     }
+    // A Dynamic is the Variant of its types, the values past its limit
+    // strings; with no rows, no prefix named them.
+    if let Some((_, variant)) = parse_resolved_dynamic(type_name) {
+        let types = parse_variant_type(variant).ok_or(Stop::Unknown)?;
+        return alternatives(bytes, pos, types, rows, size_stream, scans, true);
+    }
+    if parse_dynamic_type(type_name).is_some() {
+        return if rows == 0 {
+            Ok(pos)
+        } else {
+            Err(Stop::Unknown)
+        };
+    }
     // A discriminator per row, then the rows of each alternative.
     if let Some(types) = parse_variant_type(type_name) {
-        let end = fixed(bytes, pos, rows, 1)?;
-        let counts = alternative_rows(&bytes[pos..end], pos, types.len(), scans)?;
-        let mut pos = end;
-        for (variant, count) in types.into_iter().zip(counts) {
-            pos = data(bytes, pos, variant, count, size_stream, scans)?;
-        }
-        return Ok(pos);
+        return alternatives(bytes, pos, types, rows, size_stream, scans, false);
     }
     if let Some(elements) = parse_tuple_type(type_name) {
         let mut pos = pos;
@@ -506,6 +480,31 @@ fn data(
         return low_cardinality(bytes, pos, inner, rows, scans);
     }
     Err(Stop::Unknown)
+}
+
+/// The discriminators of `rows` rows at `pos`, then the rows of each of
+/// `types`; the `SharedVariant` of a Dynamic holds strings.
+fn alternatives(
+    bytes: &[u8],
+    pos: usize,
+    types: Vec<&str>,
+    rows: usize,
+    size_stream: bool,
+    scans: &mut Scans,
+    dynamic: bool,
+) -> Walk {
+    let end = fixed(bytes, pos, rows, 1)?;
+    let counts = alternative_rows(&bytes[pos..end], pos, types.len(), scans)?;
+    let mut pos = end;
+    for (variant, count) in types.into_iter().zip(counts) {
+        let variant = if dynamic && variant == SHARED_VARIANT {
+            "String"
+        } else {
+            variant
+        };
+        pos = data(bytes, pos, variant, count, size_stream, scans)?;
+    }
+    Ok(pos)
 }
 
 /// How many rows of each of `alternatives` the discriminators at `pos` hold,
@@ -912,26 +911,35 @@ mod test {
         ] {
             assert_eq!(fixed_width(type_name), None, "{type_name}");
         }
-        let mut encoder = Encoder::new();
-        encoder.string("x");
-        encoder.string("Dynamic");
-        encoder.write(0_u8);
-        let bytes = encoder.get_buffer();
+        // A Dynamic is walked by the types its prefix names: the rows of
+        // Variant(SharedVariant, UInt16) here.
+        let dynamic = |version: u64| {
+            let mut encoder = Encoder::new();
+            encoder.string("x");
+            encoder.string("Dynamic");
+            encoder.write(0_u8);
+            encoder.write(version);
+            encoder.uvarint(1);
+            encoder.string("UInt16");
+            encoder.write(0_u64);
+            encoder.write_bytes(&[1, NULL_DISCRIMINATOR]);
+            encoder.write(7_u16);
+            encoder.get_buffer()
+        };
+        let bytes = dynamic(2);
         assert_eq!(
-            column(&bytes, 0, 1, 54492, &mut Scans::new()),
+            column(&bytes, 0, 2, 54492, &mut Scans::new()),
+            Ok(bytes.len())
+        );
+        assert_eq!(
+            column(&bytes[..bytes.len() - 1], 0, 2, 54492, &mut Scans::new()),
+            Err(Stop::Short)
+        );
+        // A structure the reader does not read is its to report.
+        assert_eq!(
+            column(&dynamic(3), 0, 2, 54492, &mut Scans::new()),
             Err(Stop::Unknown)
         );
-        let prefixes = |type_name| {
-            let mut expected = Vec::new();
-            state_prefixes(type_name, &mut expected);
-            expected
-        };
-        assert_eq!(prefixes("Array(LowCardinality(String))"), [1]);
-        assert_eq!(
-            prefixes("Tuple(LowCardinality(String), Map(String, LowCardinality(UInt8)))"),
-            [1, 1]
-        );
-        assert_eq!(prefixes("Variant(LowCardinality(String), UInt8)"), [0, 1]);
     }
 
     #[test]
@@ -996,8 +1004,14 @@ mod test {
         encoder.write(2_u64);
         encoder.write(1_u64);
         assert_eq!(walked(encoder, 2), Err(Stop::Unknown));
-        // A type the reader does not know, in a column of no rows.
-        assert_eq!(walked(header(b"x", "Dynamic"), 0), Err(Stop::Unknown));
+        // A type the reader does not know, in a column of no rows; a Dynamic
+        // of none has no prefix and no data.
+        assert_eq!(walked(header(b"x", "JSON"), 0), Err(Stop::Unknown));
+        let bytes = header(b"x", "Dynamic").get_buffer();
+        assert_eq!(
+            column(&bytes, 0, 0, 54492, &mut Scans::new()),
+            Ok(bytes.len())
+        );
         // The reader takes geo names in any case.
         let mut encoder = header(b"x", "point");
         encoder.write(1.5_f64);
