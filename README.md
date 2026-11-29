@@ -5,9 +5,9 @@
 [![CI](https://github.com/alex09x/clickhouse-native-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/alex09x/clickhouse-native-rs/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/crates/l/clickhouse-native-rs.svg)](https://github.com/alex09x/clickhouse-native-rs/blob/main/LICENSE)
 
-Asynchronous [ClickHouse](https://clickhouse.com/) client for Rust over the
-native TCP protocol: the client and the server exchange columnar blocks, the
-form ClickHouse itself keeps its data in.
+An async Rust client that talks to [ClickHouse](https://clickhouse.com/) over its
+native TCP protocol, in columnar blocks: the form ClickHouse itself keeps its
+data in.
 
 This crate is a maintained continuation of the
 [`clickhouse-rs` crate by Mikhail Sukharev](https://github.com/suharev7/clickhouse-rs),
@@ -16,7 +16,7 @@ to everyone who contributed to the original project: the code base, the API
 and most of the type support come from there. It is maintained by
 [Alexander Panasenko](https://prod.codes/about/), who tracks current
 ClickHouse releases and keeps the API close to the original, so that moving
-over is a rename.
+over is mostly a rename ([what else it takes](#moving-from-clickhouse-rs)).
 
 [Documentation](https://docs.rs/clickhouse-native-rs) ·
 [Source](https://github.com/alex09x/clickhouse-native-rs) ·
@@ -25,8 +25,9 @@ over is a rename.
 
 ## Why clickhouse-native-rs
 
-- **Moving from the `clickhouse-rs` crate** is a rename of the dependency and
-  the paths; see [Moving from clickhouse-rs](#moving-from-clickhouse-rs).
+- **Moving from the `clickhouse-rs` crate** is mostly a rename of the
+  dependency and the paths; see [Moving from clickhouse-rs](#moving-from-clickhouse-rs)
+  for the rest.
 - **Dynamic and JSON columns in the native format**, including the values past
   `max_types` and the paths past `max_dynamic_paths`, which the server keeps
   apart from the rest. Also Variant, BFloat16, Time and Time64, the geo types,
@@ -34,15 +35,16 @@ over is a rename.
 - **Tested in CI against ClickHouse 26.3, 26.8 and 26.11**, and over TLS
   (rustls and native-tls) against 26.11. Older servers are not tested. The
   client speaks native protocol revision 54492.
-- **Speed**: in [the benchmark below](#performance), about as fast as
-  clickhouse-arrow, and allocating less on SELECT (48 MiB against 71); SELECT
+- **Speed**, in [the benchmark below](#performance): on SELECT about as fast as
+  clickhouse-arrow and allocating less (48 MiB against 71), and in wall time
   about four times faster than the official `clickhouse` crate over HTTP and
-  five times faster than klickhouse.
+  five times faster than klickhouse; on INSERT clickhouse-arrow is a little
+  faster (34-39 ms against 39-42).
 - **Compression**: sends LZ4 or ZSTD and reads replies in either.
 - **A connection pool**, with retries and alternative hosts.
 - **Query parameters** bound by the server, never spliced into the text.
 - **Streaming** of rows or whole blocks as a `Stream`.
-- **TLS** through rustls or native-tls, and Tokio or async-std.
+- **TLS** through rustls or native-tls.
 
 ## Installation
 
