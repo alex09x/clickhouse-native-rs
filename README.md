@@ -9,12 +9,14 @@ Asynchronous [ClickHouse](https://clickhouse.com/) client for Rust over the
 native TCP protocol: the client and the server exchange columnar blocks, the
 form ClickHouse itself keeps its data in.
 
-This crate continues [clickhouse-rs](https://github.com/suharev7/clickhouse-rs)
-by Mikhail Sukharev, which has not had a release since 2023. Many thanks to
-Mikhail and to everyone who contributed to the original project: the code base,
-the API and most of the type support come from there. We keep it maintained,
-track current ClickHouse releases and keep the API close to the original so
-that moving over is a rename.
+This crate is a maintained continuation of the
+[`clickhouse-rs` crate by Mikhail Sukharev](https://github.com/suharev7/clickhouse-rs),
+whose last release is 1.1.0-alpha.1 of 2023-09-10. Many thanks to Mikhail and
+to everyone who contributed to the original project: the code base, the API
+and most of the type support come from there. It is maintained by
+[Alexander Panasenko](https://prod.codes/about/), who tracks current
+ClickHouse releases and keeps the API close to the original, so that moving
+over is a rename.
 
 [Documentation](https://docs.rs/clickhouse-native-rs) ·
 [Source](https://github.com/alex09x/clickhouse-native-rs) ·
@@ -23,25 +25,24 @@ that moving over is a rename.
 
 ## Why clickhouse-native-rs
 
-- **Current ClickHouse types**, including Variant, Dynamic and JSON with the
-  values past their limits (the server's shared variant and shared data),
-  BFloat16, Time and Time64, the geo types, and 256-bit integers and decimals.
-  See [Data types](#data-types).
-- **Tested against current servers**: CI runs every test against ClickHouse
-  26.3 and 26.8 (LTS) and 26.11. The client speaks protocol revision 54492,
-  the newest one that changes anything for a client.
-- **Fast with little memory**: on a 500,000-row table it reads in 35-38 ms,
-  on par with clickhouse-arrow, about four times faster than the HTTP client,
-  and with the least memory of the four clients measured. See
-  [Performance](#performance).
-- **LZ4 and ZSTD** both ways: the client compresses what it sends and reads
-  either method in the server's replies.
-- **A connection pool** with health checks, retries and alternative hosts.
+- **Moving from the `clickhouse-rs` crate** is a rename of the dependency and
+  the paths; see [Moving from clickhouse-rs](#moving-from-clickhouse-rs).
+- **Dynamic and JSON columns in the native format**, including the values past
+  `max_types` and the paths past `max_dynamic_paths`, which the server keeps
+  apart from the rest. Also Variant, BFloat16, Time and Time64, the geo types,
+  and 256-bit integers and decimals. See [Data types](#data-types).
+- **Tested in CI against ClickHouse 26.3, 26.8 and 26.11**, and over TLS
+  (rustls and native-tls) against 26.11. Older servers are not tested. The
+  client speaks native protocol revision 54492.
+- **Speed**: in [the benchmark below](#performance), about as fast as
+  clickhouse-arrow, and allocating less on SELECT (48 MiB against 71); SELECT
+  about four times faster than the official `clickhouse` crate over HTTP and
+  five times faster than klickhouse.
+- **Compression**: sends LZ4 or ZSTD and reads replies in either.
+- **A connection pool**, with retries and alternative hosts.
 - **Query parameters** bound by the server, never spliced into the text.
-- **Streaming**: rows or whole blocks as a `Stream`, for results larger than
-  memory.
-- **TLS** through rustls or native-tls; Tokio or async-std.
-- **Moving from clickhouse-rs** is a rename of the dependency and the paths.
+- **Streaming** of rows or whole blocks as a `Stream`.
+- **TLS** through rustls or native-tls, and Tokio or async-std.
 
 ## Installation
 
@@ -56,13 +57,24 @@ The library is imported as `clickhouse_native_rs`:
 use clickhouse_native_rs::{Block, Pool};
 ```
 
+Every merged pull request is released, so new versions come often. The
+[CHANGELOG](https://github.com/alex09x/clickhouse-native-rs/blob/main/CHANGELOG.md)
+lists no breaking change after 2.0.0. The crate is tested with the latest
+stable Rust; no minimum supported version is declared.
+
 ### Optional features
 
 - `tokio_io` *(enabled by default)* — I/O based on [Tokio](https://tokio.rs/).
-- `async_std` — I/O based on [async-std](https://async.rs/) (doesn't work together with `tokio_io`).
+- `async_std` — I/O based on [async-std](https://async.rs/), instead of
+  `tokio_io`. It is kept for compatibility: async-std is deprecated upstream,
+  and CI only lints this feature, it does not test it.
 - `tls-rustls` — TLS with rustls (only with `tokio_io`).
 - `tls-native-tls` — TLS with native-tls (only with `tokio_io`).
 - `tls` — alias for `tls-native-tls`.
+
+Pick one TLS feature: the two cannot be enabled together. The documentation on
+docs.rs is built with `tls-rustls`; with `tls-native-tls`, `Certificate` also
+converts into a `native_tls::Certificate`.
 
 ## Example
 
@@ -270,12 +282,17 @@ async fn documents(client: &mut ClientHandle) -> Result<(), Error> {
 schema://user:password@host[:port]/database?param1=value1&...&paramN=valueN
 ```
 
-parameters:
+For example:
 
-- `compression` - Compression of the data the client sends (defaults to `none`). Possible choices:
-    * `none`
-    * `lz4`
-    * `zstd`
+```url
+tcp://user:password@host:9000/clicks?compression=lz4&ping_timeout=42ms
+```
+
+### Parameters
+
+- `compression` - Compression of the data the client sends: `none` (the
+  default), `lz4` or `zstd`. Without it a query's data crosses the network
+  uncompressed; `lz4` is the usual choice.
 
   With `lz4` or `zstd` the server compresses its replies too, using the method of its
   `network_compression_method` setting (ZSTD by default since ClickHouse 26.11); the client
@@ -286,7 +303,7 @@ parameters:
   and at 3, the server default since ClickHouse 26.9, otherwise. The setting itself is sent
   to the server unchanged.
 
-- `connection_timeout` - Timeout for connection (defaults to `500 ms`)
+- `connection_timeout` - Timeout for connecting (defaults to `500 ms`).
 - `query_timeout` - Timeout for `QueryResult::fetch_all` (defaults to `180 sec`);
   `stream` and `stream_blocks` are not limited by it.
 - `insert_timeout` - Timeout for inserts (defaults to `180 sec`).
@@ -297,12 +314,15 @@ parameters:
 - `pool_min` - Lower bound of opened connections for `Pool` (defaults to `10`).
 - `pool_max` - Upper bound of opened connections for `Pool` (defaults to `20`).
 
-- `ping_before_query` - Ping server every time before execute any query. (defaults to `true`).
-- `send_retries` - Count of retry to send request to server. (defaults to `3`).
-- `retry_timeout` - Amount of time to wait before next retry. (defaults to `5 sec`).
-- `ping_timeout` - Timeout for ping (defaults to `500 ms`).
+- `ping_before_query` - Whether to ping the server before every query, insert
+  and execute (defaults to `true`). The ping costs one round trip each time;
+  `ping_before_query=false` turns it off.
+- `send_retries` - Number of retries of a request that fails to send (defaults to `3`).
+- `retry_timeout` - Time to wait before the next retry (defaults to `5 sec`).
+- `ping_timeout` - Timeout for a ping (defaults to `500 ms`).
 
-- `alt_hosts` - Comma separated list of single address host for load-balancing.
+- `alt_hosts` - Comma-separated list of other `host:port` addresses. The pool
+  opens its connections to the URL's host and these in turn.
 
 - `secure` - Use TLS (needs a `tls-*` feature).
 - `skip_verify` - Do not verify the server certificate (needs a `tls-*` feature).
@@ -310,19 +330,10 @@ parameters:
 Any other parameter is sent to the server as a query setting, for example
 `readonly=1` or `max_threads=4`.
 
-example:
-```url
-tcp://user:password@host:9000/clicks?compression=lz4&ping_timeout=42ms
-```
-
 ## Moving from clickhouse-rs
 
-Change the dependency and the paths; nothing else is required.
-
-```toml
-[dependencies]
-clickhouse-native-rs = "2"
-```
+Change the dependency to `clickhouse-native-rs = "2"` (see
+[Installation](#installation)) and the paths:
 
 ```rust,ignore
 // before
@@ -331,11 +342,24 @@ use clickhouse_rs::{Block, Pool};
 use clickhouse_native_rs::{Block, Pool};
 ```
 
+Two things may need more than the rename:
+
+- `Value`, `ValueRef` and `SqlType` are `#[non_exhaustive]` since 2.0.0, so an
+  exhaustive `match` on them needs a `_ =>` arm.
+- Some reads and inserts that returned wrong data or panicked in
+  `clickhouse-rs` return an error now. These include:
+  - a decimal that does not fit its column;
+  - a `LowCardinality` column read through `Iterable` as its dictionary type;
+  - a `Map` type given for a column that is not a map.
+
+  The [CHANGELOG](https://github.com/alex09x/clickhouse-native-rs/blob/main/CHANGELOG.md)
+  lists each of them.
+
 ## Performance
 
 The same table read and written by four Rust clients:
 - clickhouse-native-rs 2.24.0, klickhouse 0.16.0 and clickhouse-arrow 0.2.1 over the native protocol;
-- clickhouse 0.15.3 over HTTP.
+- the official `clickhouse` crate 0.15.3 over HTTP.
 
 The table has 500,000 rows of eight columns: Int32, String (500 distinct symbols), Date, Int32, Int32, Int64, Int64, Int32.
 
@@ -344,16 +368,27 @@ The table has 500,000 rows of eight columns: Int32, String (500 distinct symbols
 | clickhouse-native-rs | 39-42 ms, 90 MiB | 35-38 ms, 48 MiB |
 | klickhouse | 408-409 ms, 950 MiB | 181-192 ms, 845 MiB |
 | clickhouse-arrow | 34-39 ms, 66 MiB | 34-35 ms, 71 MiB |
-| clickhouse (HTTP) | 47-51 ms, 25 MiB | 157-158 ms, 77-78 MiB |
+| `clickhouse` (HTTP) | 47-51 ms, 25 MiB | 157-158 ms, 77-78 MiB |
 
 How it was measured:
-- Each cell is the wall time and the bytes the client allocated, for the median of ten runs; a range covers two benchmark runs.
-- Every client inserts into a `Null` table from data it already holds in its own form: columns, row structs or an Arrow batch.
-- Every client reads all rows of a `Memory` table into its own form: a block, row structs or Arrow batches.
+- Each cell is the wall time and the bytes allocated in total during the
+  operation (not peak memory), for the median of ten runs; a range covers two
+  benchmark runs.
+- Every client inserts into a `Null` table from data it already holds in its
+  own form: columns, row structs or an Arrow batch.
+- Every client reads all rows of a `Memory` table into its own form. This
+  crate gives a columnar block, clickhouse-arrow Arrow batches, and the
+  `clickhouse` crate and klickhouse row structs (klickhouse is measured
+  through its `Row` API only). What a program does with the data afterwards
+  is not measured.
 - All four compress with LZ4, the server too, and insert synchronously (`async_insert = 0`).
-- Server: ClickHouse 26.11.4 on an AMD Ryzen 9 7950X. Client: an AMD Ryzen 9 7950X3D on the same LAN.
+- Server: ClickHouse 26.11.4 on an AMD Ryzen 9 7950X. Client: an AMD Ryzen 9
+  7950X3D on the same LAN. One server and one client, so take the numbers as
+  this setup's, not as a general ranking.
+- Measured on 2026-11-28 with the code of 2.24.0. The raw output of both runs
+  is in [benches/compare/results/2026-11-28.md](https://github.com/alex09x/clickhouse-native-rs/blob/v2.24.1/benches/compare/results/2026-11-28.md).
 
-The harness is [benches/compare](https://github.com/alex09x/clickhouse-native-rs/tree/main/benches/compare).
+The harness is [benches/compare](https://github.com/alex09x/clickhouse-native-rs/tree/v2.24.0/benches/compare).
 It is not part of the library's build, and its `Cargo.lock` holds the dependency graph measured:
 
 ```sh
@@ -377,6 +412,15 @@ The integration tests need a ClickHouse server. Start one with
 ```sh
 DATABASE_URL="tcp://localhost:9000?compression=lz4" mitts test
 ```
+
+## Authors
+
+- [Alexander Panasenko](https://prod.codes/about/) ([@alex09x](https://github.com/alex09x),
+  alex@prod.codes) maintains this crate.
+- [Mikhail Sukharev](https://github.com/suharev7) wrote
+  [clickhouse-rs](https://github.com/suharev7/clickhouse-rs), which it continues.
+
+To cite the crate, see [CITATION.cff](https://github.com/alex09x/clickhouse-native-rs/blob/main/CITATION.cff).
 
 ## License
 

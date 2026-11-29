@@ -1,5 +1,6 @@
-//! Asynchronous ClickHouse client for Rust over the native TCP protocol: LZ4 and ZSTD, TLS,
-//! a connection pool, and the current ClickHouse types up to Variant, Dynamic and JSON.
+//! Asynchronous ClickHouse client for Rust over the native TCP protocol, a maintained
+//! continuation of the clickhouse-rs crate: LZ4 and ZSTD, TLS, a connection pool, and
+//! Variant, Dynamic and JSON columns.
 //!
 #![doc = include_str!("../README.md")]
 #![recursion_limit = "1024"]
@@ -44,7 +45,7 @@ mod io;
 /// Pool types.
 pub mod pool;
 mod retry_guard;
-/// Clickhouse types.
+/// ClickHouse types.
 pub mod types;
 
 /// This macro is a convenient way to pass row into a block.

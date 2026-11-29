@@ -8,11 +8,11 @@ authors = [
 license = "MIT"
 homepage = "https://github.com/alex09x/clickhouse-native-rs"
 repository = "https://github.com/alex09x/clickhouse-native-rs"
-description = "Asynchronous ClickHouse client for Rust over the native TCP protocol."
+description = "Asynchronous ClickHouse client for Rust over the native TCP protocol, a maintained continuation of the clickhouse-rs crate."
 documentation = "https://docs.rs/clickhouse-native-rs/"
 readme = "README.md"
-keywords = ["clickhouse", "database", "tokio", "native", "async"]
-categories = ["database"]
+keywords = ["clickhouse", "database", "tokio", "async", "olap"]
+categories = ["database", "asynchronous"]
 edition = "2021"
 exclude = ["tests/*", "examples/*", "benches/compare/*", "extras/*", ".github/*", "docker-compose.yml"]
 
