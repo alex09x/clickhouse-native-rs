@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.24.1 — 2026-11-29
+
+- The crate page on docs.rs is the README, so the two no longer drift
+  apart, and its first paragraph is now a sentence: docs.rs and search
+  engines took the old leading heading, the crate name alone, as its
+  description. docs.rs builds the documentation with `tls-rustls`, so the
+  TLS options and types are on it.
+- The README tells what the client offers and why to choose it, maps each
+  ClickHouse type to the Rust types it is read and inserted as, and adds
+  examples of streaming, query parameters, Dynamic and JSON. They are
+  compiled as doc tests. Its links work from docs.rs and crates.io too.
+
 ## 2.24.0 — 2026-11-28
 
 - A compressed SELECT reply keeps its block buffer from one block to the

@@ -1,6 +1,6 @@
 [package]
 name = "clickhouse-native-rs"
-version = "2.24.0"
+version = "2.24.1"
 authors = [
     "Mikhail Sukharev <suharev7@gmail.com>",
     "Alexander Panasenko <alex@prod.codes>",
@@ -15,6 +15,10 @@ keywords = ["clickhouse", "database", "tokio", "native", "async"]
 categories = ["database"]
 edition = "2021"
 exclude = ["tests/*", "examples/*", "benches/compare/*", "extras/*", ".github/*", "docker-compose.yml"]
+
+[package.metadata.docs.rs]
+# The TLS options and types are documented with one of the two TLS features.
+features = ["tls-rustls"]
 
 [lib]
 name = "clickhouse_native_rs"
