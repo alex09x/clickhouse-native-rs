@@ -1,5 +1,27 @@
 # Changelog
 
+## 2.24.1 — 2026-11-29
+
+- The crate page on docs.rs is the README, so the two no longer drift
+  apart, and its first paragraph is now a sentence: docs.rs and search
+  engines took the old leading heading, the crate name alone, as its
+  description. docs.rs builds the documentation with `tls-rustls`, so the
+  TLS options and types are on it.
+- The README tells what the client offers and why to choose it, and names
+  its maintainer. It maps each ClickHouse type to the Rust types it is read
+  and inserted as, and adds examples of streaming, query parameters, Dynamic
+  and JSON, compiled as doc tests. It says what moving from clickhouse-rs
+  takes beyond the rename, what the defaults of `compression` and
+  `ping_before_query` cost, how `alt_hosts` picks a host, and that
+  async-std is deprecated upstream. Its links work from docs.rs and
+  crates.io too.
+- The Performance section says what its numbers measure (memory is the
+  total allocated, not the peak) and how the clients' forms differ, and
+  `benches/compare/results/2026-11-28.md` holds the raw output of both runs.
+- CITATION.cff names both authors and the original crate. The package
+  description names clickhouse-rs, and its categories include
+  `asynchronous`.
+
 ## 2.24.0 — 2026-11-28
 
 - A compressed SELECT reply keeps its block buffer from one block to the

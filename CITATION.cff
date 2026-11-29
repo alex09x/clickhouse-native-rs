@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "clickhouse-native-rs: asynchronous ClickHouse client for Rust over the native TCP protocol"
+abstract: >-
+  An asynchronous ClickHouse client for Rust over the native TCP protocol, and
+  a maintained continuation of the clickhouse-rs crate by Mikhail Sukharev. It
+  reads and writes columnar blocks, compresses with LZ4 or ZSTD, connects over
+  TLS through rustls or native-tls, keeps a connection pool, and handles the
+  current ClickHouse types, including Variant, Dynamic and JSON.
+authors:
+  - family-names: Sukharev
+    given-names: Mikhail
+  - family-names: Panasenko
+    given-names: Alexander
+    email: alex@prod.codes
+    orcid: "https://orcid.org/0009-0003-3569-6490"
+    website: "https://prod.codes/about/"
+repository-code: "https://github.com/alex09x/clickhouse-native-rs"
+url: "https://docs.rs/clickhouse-native-rs"
+license: MIT
+keywords:
+  - clickhouse
+  - rust
+  - database
+  - async
+  - native protocol
+references:
+  - type: software
+    title: clickhouse-rs
+    abstract: "Asynchronous ClickHouse client library for Rust, the original work this crate continues."
+    authors:
+      - family-names: Sukharev
+        given-names: Mikhail
+    repository-code: "https://github.com/suharev7/clickhouse-rs"
+    license: MIT
