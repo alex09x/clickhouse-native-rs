@@ -55,7 +55,8 @@ async fn test_the_server_reads_the_client_info() {
 
     let block = client
         .query(format!(
-            "SELECT client_revision, client_name, toUInt8(interface) AS interface, is_initial_query, \
+            "SELECT client_revision, client_name, client_version_major, client_version_minor, \
+             client_version_patch, toUInt8(interface) AS interface, is_initial_query, \
              distributed_depth, toUInt8(abs(dateDiff('second', initial_query_start_time, now())) < 600) AS recent \
              FROM system.query_log WHERE type = 'QueryFinish' AND query LIKE '%{marker}%' \
              AND query NOT LIKE '%query_log%'"
@@ -67,7 +68,20 @@ async fn test_the_server_reads_the_client_info() {
     let revision: u32 = block.get(0, "client_revision").unwrap();
     assert_eq!(revision, 54492);
     let name: String = block.get(0, "client_name").unwrap();
-    assert_eq!(name, "Rust SQLDriver");
+    assert_eq!(name, "clickhouse-native-rs");
+    let version: Vec<u32> = ["major", "minor", "patch"]
+        .iter()
+        .map(|part| {
+            block
+                .get(0, format!("client_version_{part}").as_str())
+                .unwrap()
+        })
+        .collect();
+    let expected: Vec<u32> = env!("CARGO_PKG_VERSION")
+        .split('.')
+        .map(|part| part.parse().unwrap())
+        .collect();
+    assert_eq!(version, expected, "the version of this release");
     let interface: u8 = block.get(0, "interface").unwrap();
     assert_eq!(interface, 1, "TCP");
     let initial: u8 = block.get(0, "is_initial_query").unwrap();

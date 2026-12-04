@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.25.0 — 2026-12-04
+
+- The client introduces itself to the server as `clickhouse-native-rs`,
+  with the version of the release (#77). It sent `Rust SQLDriver` 1.1, the
+  name and version the original crate hardcoded, and 0 as its patch
+  version, so `system.query_log` showed the same `client_name` and
+  `client_version` 1.1.0 for every release of this crate and for the
+  original. A query that looks for `client_name = 'Rust SQLDriver'` in the
+  server's logs needs the new name.
+
 ## 2.24.2 — 2026-12-04
 
 - Logs and `Debug` output no longer show the password from the connection

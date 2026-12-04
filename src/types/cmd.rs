@@ -116,7 +116,7 @@ fn encode_query(query: &Query, context: &Context) -> Result<Vec<u8>> {
     }
 
     if revision >= protocol::DBMS_MIN_REVISION_WITH_VERSION_PATCH {
-        encoder.uvarint(0);
+        encoder.uvarint(client_info::CLIENT_VERSION_PATCH);
     }
 
     if revision >= protocol::DBMS_MIN_REVISION_WITH_OPENTELEMETRY {
