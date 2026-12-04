@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.24.2 — 2026-12-04
+
+- Logs and `Debug` output no longer show the password from the connection
+  URL (#75). Opening a connection logged
+  `try to connect to tcp://user:password@host:9000` at INFO, and the
+  `[hello]` line after it printed the same URL, as did `{:?}` of `Options`.
+  The password now shows as `***`, in `alt_hosts` too, and an address given
+  to `Options::new` is shown without its query, which can hold more
+  passwords. The user name and the host stay. The error for an `alt_hosts`
+  value that does not parse shows `***` in place of a value that names a
+  user.
+
 ## 2.24.1 — 2026-11-29
 
 - The crate page on docs.rs is the README, so the two no longer drift

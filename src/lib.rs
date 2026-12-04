@@ -27,7 +27,7 @@ use crate::{
     types::{
         block::{ChunkIterator, INSERT_BLOCK_SIZE},
         query_result::stream_blocks::BlockStream,
-        Cmd, Context, IntoOptions, OptionsSource, Packet, Query, QueryResult, SqlType,
+        redacted, Cmd, Context, IntoOptions, OptionsSource, Packet, Query, QueryResult, SqlType,
     },
 };
 pub use crate::{
@@ -177,7 +177,7 @@ impl Client {
                     Some(p) => p.get_addr(),
                 };
 
-                info!("try to connect to {}", addr);
+                info!("try to connect to {}", redacted(addr));
                 if addr.port() == Some(8123) {
                     warn!("Port 8123 is the HTTP interface; this client speaks the native TCP protocol (port 9000 by default).");
                 }

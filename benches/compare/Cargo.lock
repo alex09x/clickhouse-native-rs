@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "clickhouse-native-rs"
-version = "2.24.1"
+version = "2.24.2"
 dependencies = [
  "async-std",
  "byteorder",
