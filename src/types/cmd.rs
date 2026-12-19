@@ -90,7 +90,9 @@ fn encode_query(query: &Query, context: &Context) -> Result<Vec<u8>> {
     let revision = client_info::negotiated(context.server_info.revision);
     let mut encoder = Encoder::new();
     encoder.uvarint(protocol::CLIENT_QUERY);
-    encoder.string("");
+    // The query id: the server runs the query under it, or under an id of
+    // its own when it is empty.
+    encoder.string(query.get_id());
 
     {
         let hostname = &context.hostname;

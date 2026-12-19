@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.25.1 — 2026-12-18
+
+- A query given an id with `Query::id` now runs under that id on the server
+  (#79). The client sent the id only as the initial query id in the client
+  info and left the query id empty, so the server ran the query under an id
+  of its own: `system.processes` and `system.query_log` did not show the
+  given id, and `KILL QUERY WHERE query_id = '...'` could not find the
+  query. As with clickhouse-client, the server now refuses a query whose id
+  another running query already has (code 216).
+
 ## 2.25.0 — 2026-12-04
 
 - The client introduces itself to the server as `clickhouse-native-rs`,

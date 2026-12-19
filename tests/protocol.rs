@@ -16,10 +16,10 @@
 use std::{
     env,
     str::FromStr,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use clickhouse_native_rs::{Block, ClientHandle, Options, Pool};
+use clickhouse_native_rs::{errors::Error, types::Query, Block, ClientHandle, Options, Pool};
 
 fn url() -> String {
     #[cfg(not(feature = "_tls"))]
@@ -90,6 +90,50 @@ async fn test_the_server_reads_the_client_info() {
     assert_eq!(depth, 0);
     let recent: u8 = block.get(0, "recent").unwrap();
     assert_eq!(recent, 1, "the initial query start time");
+}
+
+#[tokio::test]
+async fn test_kill_a_query_by_its_id() {
+    // The id given to a query is its query_id on the server, so the query
+    // shows under it in system.processes and KILL QUERY finds it by it.
+    let pool = Pool::new(Options::from_str(&url()).unwrap());
+    let mut client = pool.get_handle().await.unwrap();
+    let mut killer = pool.get_handle().await.unwrap();
+    let id = marker("kill_by_id");
+    let query =
+        Query::new("SELECT sleepEachRow(3) FROM numbers(20) SETTINGS max_block_size = 1").id(&id);
+    let started = Instant::now();
+    let running = tokio::spawn(async move { client.query(query).fetch_all().await });
+
+    let processes =
+        format!("SELECT query_id, initial_query_id FROM system.processes WHERE query_id = '{id}'");
+    let mut block = killer.query(&processes).fetch_all().await.unwrap();
+    for _ in 0..50 {
+        if block.row_count() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        block = killer.query(&processes).fetch_all().await.unwrap();
+    }
+    assert_eq!(
+        block.row_count(),
+        1,
+        "the query runs under its id: {block:?}"
+    );
+    let initial: String = block.get(0, "initial_query_id").unwrap();
+    assert_eq!(initial, id);
+
+    let killed = killer
+        .query(format!("KILL QUERY WHERE query_id = '{id}' SYNC"))
+        .fetch_all()
+        .await
+        .unwrap();
+    assert_eq!(killed.row_count(), 1, "{killed:?}");
+    match running.await.unwrap() {
+        Err(Error::Server(err)) => assert_eq!(err.code, 394, "{err}"), // QUERY_WAS_CANCELLED
+        other => panic!("the query was not cancelled: {other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[tokio::test]
