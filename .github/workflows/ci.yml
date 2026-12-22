@@ -21,7 +21,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The installer takes the latest stable Mitts release.
+  # alex09x/mitts installs the latest stable Mitts and restores its build
+  # cache. Only the lint job on main saves it.
   MITTS_NO_SOURCE_FALLBACK: "1"
   RUST_BACKTRACE: "1"
 
@@ -30,17 +31,14 @@ jobs:
     name: fmt and clippy
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write # to delete the cache a new one replaces
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - uses: alex09x/mitts@v0
       - name: Format
         run: mitts fmt --all --check
       - name: Clippy (default features)
@@ -51,6 +49,17 @@ jobs:
         run: mitts clippy --all-targets --features tls-native-tls -- -D warnings
       - name: Clippy (async_std)
         run: mitts clippy --all-targets --no-default-features --features async_std -- -D warnings
+      # The test jobs restore the cache this job saves, so on main it also
+      # builds what they build. Pull requests only read the cache.
+      - name: Build the tests for the cache
+        if: github.event_name != 'pull_request'
+        run: |
+          mitts test --no-run
+          mitts test --no-run --features tls-rustls
+          mitts test --no-run --features tls-native-tls
+      - uses: alex09x/mitts/save@v0
+        with:
+          delete-superseded: "true"
 
   test:
     name: tests, ClickHouse ${{ matrix.clickhouse }}
@@ -86,13 +95,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - uses: alex09x/mitts@v0
       - name: Server version
         run: docker exec "${{ job.services.clickhouse.id }}" clickhouse-client -q "SELECT version()"
       - name: Test
@@ -126,13 +129,7 @@ jobs:
             -e CH_SSL_CERTIFICATE=/etc/clickhouse-server/config.d/server.crt \
             -e CH_SSL_PRIVATE_KEY=/etc/clickhouse-server/config.d/server.key \
             clickhouse/clickhouse-server:26.11
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - uses: alex09x/mitts@v0
       - name: Wait for the secure port
         run: |
           for _ in $(seq 1 60); do

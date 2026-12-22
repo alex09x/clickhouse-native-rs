@@ -19,7 +19,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # The installer takes the latest stable Mitts release.
   MITTS_NO_SOURCE_FALLBACK: "1"
 
 jobs:
@@ -47,13 +46,7 @@ jobs:
             exit 1
           fi
 
-      - name: Install Mitts
-        run: |
-          set -eu
-          curl -fsSL https://mittsbuild.com/install.sh -o "$RUNNER_TEMP/mitts-install.sh"
-          MITTS_INSTALL_ROOT="$HOME/.local" sh "$RUNNER_TEMP/mitts-install.sh"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/mitts" --version
+      - uses: alex09x/mitts@v0
 
       - name: Check the tag against the package version
         id: version
